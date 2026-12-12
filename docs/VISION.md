@@ -53,7 +53,7 @@ Este documento recoge el diseño original de la aplicación (definido en el proy
 
 ## Orden sugerido
 
-1. Colores dinámicos de las portadas y bottom sheet de metadatos.
+1. Biblioteca masonry con colores dinámicos y bottom sheet de metadatos.
 2. Detección automática del modo de lectura (americano, manga, webtoon).
 3. Servidores OPDS.
 4. Color Script Mode, como primera función diferenciadora.
