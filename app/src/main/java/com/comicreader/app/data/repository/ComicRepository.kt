@@ -10,6 +10,8 @@ import com.comicreader.app.data.local.ComicEntity
 import com.comicreader.app.data.local.toModel
 import com.comicreader.app.data.models.Comic
 import com.comicreader.app.data.models.ComicFormat
+import com.comicreader.app.data.models.ReadingDirection
+import com.comicreader.app.data.models.ReadingMode
 import com.comicreader.app.ui.viewmodels.SortOrder
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.Dispatchers
@@ -92,6 +94,11 @@ class ComicRepository @Inject constructor(
         val percent = (totalProgression * EPUB_PROGRESS_SCALE).toInt().coerceIn(0, EPUB_PROGRESS_SCALE)
         dao.updateEpubProgress(comicId, locatorJson, percent, EPUB_PROGRESS_SCALE, System.currentTimeMillis())
     }
+
+    suspend fun setReadingMode(comicId: Long, mode: ReadingMode?) = dao.setReadingMode(comicId, mode)
+
+    suspend fun setReadingDirection(comicId: Long, direction: ReadingDirection?) =
+        dao.setReadingDirection(comicId, direction)
 
     suspend fun getEpubLocator(comicId: Long): String? = dao.getEpubLocator(comicId)
 

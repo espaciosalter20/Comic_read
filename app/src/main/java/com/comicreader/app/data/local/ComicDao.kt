@@ -4,6 +4,8 @@ import androidx.room.Dao
 import androidx.room.Insert
 import androidx.room.OnConflictStrategy
 import androidx.room.Query
+import com.comicreader.app.data.models.ReadingDirection
+import com.comicreader.app.data.models.ReadingMode
 import kotlinx.coroutines.flow.Flow
 
 @Dao
@@ -38,6 +40,12 @@ interface ComicDao {
             "lastReadTimestamp = :timestamp WHERE id = :id"
     )
     suspend fun updateEpubProgress(id: Long, locator: String, page: Int, total: Int, timestamp: Long)
+
+    @Query("UPDATE comics SET readingMode = :mode WHERE id = :id")
+    suspend fun setReadingMode(id: Long, mode: ReadingMode?)
+
+    @Query("UPDATE comics SET readingDirection = :direction WHERE id = :id")
+    suspend fun setReadingDirection(id: Long, direction: ReadingDirection?)
 
     @Query("SELECT epubLocator FROM comics WHERE id = :id")
     suspend fun getEpubLocator(id: Long): String?

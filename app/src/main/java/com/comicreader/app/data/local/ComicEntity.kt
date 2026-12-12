@@ -5,6 +5,8 @@ import androidx.room.Index
 import androidx.room.PrimaryKey
 import com.comicreader.app.data.models.Comic
 import com.comicreader.app.data.models.ComicFormat
+import com.comicreader.app.data.models.ReadingDirection
+import com.comicreader.app.data.models.ReadingMode
 
 /**
  * Cómic guardado en la biblioteca, con su progreso de lectura.
@@ -26,7 +28,11 @@ data class ComicEntity(
     val addedTimestamp: Long = System.currentTimeMillis(),
     val isFavorite: Boolean = false,
     /** Posición de Readium (Locator en JSON) para los EPUB. */
-    val epubLocator: String? = null
+    val epubLocator: String? = null,
+    /** Modo elegido a mano por el usuario; null = detección automática. */
+    val readingMode: ReadingMode? = null,
+    /** Dirección elegida a mano por el usuario; null = detección automática. */
+    val readingDirection: ReadingDirection? = null
 )
 
 fun ComicEntity.toModel() = Comic(
@@ -40,5 +46,7 @@ fun ComicEntity.toModel() = Comic(
     currentPanel = currentPanel,
     lastReadTimestamp = lastReadTimestamp,
     addedTimestamp = addedTimestamp,
-    isFavorite = isFavorite
+    isFavorite = isFavorite,
+    readingMode = readingMode,
+    readingDirection = readingDirection
 )

@@ -17,7 +17,9 @@ data class Comic(
     val currentPanel: Int = 0,
     val lastReadTimestamp: Long = 0,
     val addedTimestamp: Long = System.currentTimeMillis(),
-    val isFavorite: Boolean = false
+    val isFavorite: Boolean = false,
+    val readingMode: ReadingMode? = null,
+    val readingDirection: ReadingDirection? = null
 )
 
 /**

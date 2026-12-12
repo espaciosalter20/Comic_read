@@ -44,7 +44,7 @@ Este documento recoge el diseño original de la aplicación (definido en el proy
 | PDF | Renderizado de páginas | Hecho con `PdfRenderer` de Android (`PdfExtractor`); PdfBox-Android también está incluido |
 | EPUB | Readium | Hecho: Readium 3.1 (`EpubReaderActivity`), posición guardada |
 | Detección de paneles | MLKit | Parcial: corte recursivo XY (`XyCut`) detrás de `PanelDetectionEngine`. MLKit no trae detector de viñetas: hace falta un modelo TFLite entrenado |
-| Modos de lectura | Detección automática | Parcial: página, panel, continuo y webtoon, con elección manual |
+| Modos de lectura | Detección automática | Hecho: ComicInfo.xml (manga/webtoon) y forma de las páginas; la elección manual se recuerda por cómic |
 | Biblioteca y progreso | Room | Hecho: tabla `comics` con página, panel y posición EPUB |
 | Inyección de dependencias | Hilt | Hecho (`di/AppModule`) |
 | Biblioteca masonry + Material You | Colores de portadas | Pendiente |
@@ -54,7 +54,6 @@ Este documento recoge el diseño original de la aplicación (definido en el proy
 ## Orden sugerido
 
 1. Biblioteca masonry con colores dinámicos y bottom sheet de metadatos.
-2. Detección automática del modo de lectura (americano, manga, webtoon).
 3. Servidores OPDS.
 4. Color Script Mode, como primera función diferenciadora.
 5. Modelo ML de viñetas conectado a `PanelDetectionEngine` cuando haya datos para entrenarlo.
