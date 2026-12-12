@@ -56,6 +56,12 @@ interface ComicDao {
     @Query("UPDATE comics SET coverPath = :coverPath WHERE id = :id")
     suspend fun updateCover(id: Long, coverPath: String)
 
+    @Query("UPDATE comics SET coverSeedColor = :color WHERE id = :id")
+    suspend fun updateCoverColor(id: Long, color: Int)
+
+    @Query("SELECT * FROM comics WHERE coverPath IS NOT NULL AND coverSeedColor IS NULL")
+    suspend fun getWithoutCoverColor(): List<ComicEntity>
+
     @Query("UPDATE comics SET isFavorite = :favorite WHERE id = :id")
     suspend fun setFavorite(id: Long, favorite: Boolean)
 

@@ -9,6 +9,7 @@ import com.comicreader.app.core.epub.EpubSession
 import com.comicreader.app.core.extractors.ExtractorFactory
 import com.comicreader.app.core.extractors.ComicInfoReader
 import com.comicreader.app.core.extractors.PageCache
+import com.comicreader.app.core.readingmode.ComicInfo
 import com.comicreader.app.core.readingmode.ReadingLayout
 import com.comicreader.app.core.readingmode.ReadingLayoutDetector
 import com.comicreader.app.data.models.*
@@ -74,7 +75,14 @@ class ComicReaderViewModel @Inject constructor(
     
     private var openJob: Job? = null
     
+    // Ficha de metadatos (capa 2)
+    private val _details = MutableStateFlow<ComicDetails?>(null)
+    val details: StateFlow<ComicDetails?> = _details.asStateFlow()
+    
     init {
+        // Portadas guardadas antes de que existiera el color por portada
+        viewModelScope.launch { repository.backfillCoverColors() }
+        
         // Guarda el progreso de lectura (página y panel) mientras se lee
         viewModelScope.launch {
             _readingState
@@ -112,9 +120,30 @@ class ComicReaderViewModel @Inject constructor(
     
     fun toggleFavorite(comic: Comic) {
         viewModelScope.launch { repository.setFavorite(comic.id, !comic.isFavorite) }
+        _details.update { d -> d?.takeIf { it.comic.id == comic.id }?.copy(comic = comic.copy(isFavorite = !comic.isFavorite)) ?: d }
+    }
+    
+    /**
+     * Abre la ficha de un cómic: datos de la biblioteca al instante y, en
+     * segundo plano, ComicInfo.xml y el tamaño del archivo.
+     */
+    fun showDetails(comic: Comic) {
+        _details.value = ComicDetails(comic = comic, isLoading = true)
+        viewModelScope.launch {
+            val info = ComicInfoReader.read(File(comic.filePath), comic.format)?.let { ComicInfo.parse(it) }
+            val size = runCatching { repository.fileSize(comic) }.getOrDefault(0L)
+            _details.update { d ->
+                if (d?.comic?.id == comic.id) d.copy(info = info, fileSizeBytes = size, isLoading = false) else d
+            }
+        }
+    }
+    
+    fun hideDetails() {
+        _details.value = null
     }
     
     fun deleteComic(comic: Comic) {
+        if (_details.value?.comic?.id == comic.id) _details.value = null
         viewModelScope.launch { repository.delete(comic) }
     }
     
@@ -427,6 +456,16 @@ class ComicReaderViewModel @Inject constructor(
     }
 }
  
+/**
+ * Datos de la ficha de un cómic.
+ */
+data class ComicDetails(
+    val comic: Comic,
+    val info: ComicInfo? = null,
+    val fileSizeBytes: Long = 0,
+    val isLoading: Boolean = false
+)
+
 /**
  * Estado de la biblioteca
  */

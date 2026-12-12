@@ -5,6 +5,7 @@ import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.net.Uri
 import android.provider.OpenableColumns
+import com.comicreader.app.core.color.extractPalette
 import com.comicreader.app.data.local.ComicDao
 import com.comicreader.app.data.local.ComicEntity
 import com.comicreader.app.data.local.toModel
@@ -123,11 +124,28 @@ class ComicRepository @Inject constructor(
             ) ?: return@runCatching null
             val cover = File(coversDir, "$comicId.jpg")
             cover.outputStream().use { bitmap.compress(Bitmap.CompressFormat.JPEG, 85, it) }
+            val seed = bitmap.extractPalette().seed
             bitmap.recycle()
             dao.updateCover(comicId, cover.absolutePath)
+            dao.updateCoverColor(comicId, seed)
             cover.absolutePath
         }.getOrNull()
     }
+
+    /**
+     * Calcula el color de las portadas guardadas antes de que existiera esta
+     * función (o si falló el cálculo).
+     */
+    suspend fun backfillCoverColors() = withContext(Dispatchers.IO) {
+        dao.getWithoutCoverColor().forEach { entity ->
+            val path = entity.coverPath ?: return@forEach
+            val bitmap = BitmapFactory.decodeFile(path) ?: return@forEach
+            dao.updateCoverColor(entity.id, bitmap.extractPalette().seed)
+            bitmap.recycle()
+        }
+    }
+
+    fun fileSize(comic: Comic): Long = File(comic.filePath).length()
 
     suspend fun delete(comic: Comic) = withContext(Dispatchers.IO) {
         File(comic.filePath).takeIf { it.parentFile == libraryDir }?.delete()

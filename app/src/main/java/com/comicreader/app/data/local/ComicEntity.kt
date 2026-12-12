@@ -32,7 +32,9 @@ data class ComicEntity(
     /** Modo elegido a mano por el usuario; null = detección automática. */
     val readingMode: ReadingMode? = null,
     /** Dirección elegida a mano por el usuario; null = detección automática. */
-    val readingDirection: ReadingDirection? = null
+    val readingDirection: ReadingDirection? = null,
+    /** Color semilla (ARGB) extraído de la portada para el esquema Material You. */
+    val coverSeedColor: Int? = null
 )
 
 fun ComicEntity.toModel() = Comic(
@@ -48,5 +50,6 @@ fun ComicEntity.toModel() = Comic(
     addedTimestamp = addedTimestamp,
     isFavorite = isFavorite,
     readingMode = readingMode,
-    readingDirection = readingDirection
+    readingDirection = readingDirection,
+    coverSeedColor = coverSeedColor
 )
