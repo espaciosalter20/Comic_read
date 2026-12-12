@@ -14,6 +14,7 @@ data class Comic(
     val format: ComicFormat,
     val totalPages: Int = 0,
     val currentPage: Int = 0,
+    val currentPanel: Int = 0,
     val lastReadTimestamp: Long = 0,
     val addedTimestamp: Long = System.currentTimeMillis(),
     val isFavorite: Boolean = false

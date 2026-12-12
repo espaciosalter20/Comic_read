@@ -23,7 +23,6 @@ import coil.request.ImageRequest
 import com.comicreader.app.data.models.Comic
 import com.comicreader.app.data.models.ComicFormat
 import com.comicreader.app.ui.viewmodels.ComicReaderViewModel
-import java.io.File
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -31,28 +30,15 @@ fun LibraryScreen(
     viewModel: ComicReaderViewModel,
     onNavigateToReader: () -> Unit
 ) {
-    val context = LocalContext.current
     val libraryState by viewModel.libraryState.collectAsState()
     
     // Selector de archivos
     val filePickerLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenDocument()
     ) { uri: Uri? ->
-        uri?.let {
-            // Copiar archivo a caché y abrirlo
-            val inputStream = context.contentResolver.openInputStream(it)
-            val fileName = getFileNameFromUri(context, it) ?: "comic"
-            val tempFile = File(context.cacheDir, fileName)
-            
-            inputStream?.use { input ->
-                tempFile.outputStream().use { output ->
-                    input.copyTo(output)
-                }
-            }
-            
-            viewModel.openComic(tempFile)
-            onNavigateToReader()
-        }
+        // La importación (copia a la biblioteca interna + registro en Room) la hace
+        // el ViewModel, que navega al lector cuando el cómic está listo.
+        uri?.let { viewModel.importAndOpen(it) }
     }
     
     Scaffold(
@@ -131,7 +117,7 @@ fun LibraryScreen(
                     ComicCard(
                         comic = comic,
                         onClick = {
-                            viewModel.openComic(File(comic.filePath))
+                            viewModel.openComic(comic)
                             onNavigateToReader()
                         }
                     )
@@ -310,27 +296,4 @@ fun ComicCard(
             }
         }
     }
-}
-
-// Utilidad para obtener nombre de archivo desde URI
-private fun getFileNameFromUri(context: android.content.Context, uri: Uri): String? {
-    var fileName: String? = null
-    
-    if (uri.scheme == "content") {
-        val cursor = context.contentResolver.query(uri, null, null, null, null)
-        cursor?.use {
-            if (it.moveToFirst()) {
-                val nameIndex = it.getColumnIndex(android.provider.OpenableColumns.DISPLAY_NAME)
-                if (nameIndex >= 0) {
-                    fileName = it.getString(nameIndex)
-                }
-            }
-        }
-    }
-    
-    if (fileName == null) {
-        fileName = uri.path?.substringAfterLast('/')
-    }
-    
-    return fileName
 }
