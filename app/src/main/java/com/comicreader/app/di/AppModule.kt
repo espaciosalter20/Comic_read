@@ -2,8 +2,8 @@ package com.comicreader.app.di
 
 import android.content.Context
 import androidx.room.Room
-import com.comicreader.app.core.detection.PanelDetectionConfig
-import com.comicreader.app.core.detection.PanelDetector
+import com.comicreader.app.core.detection.PanelDetectionEngine
+import com.comicreader.app.core.detection.XyCutPanelDetector
 import com.comicreader.app.core.extractors.ExtractorFactory
 import com.comicreader.app.core.extractors.PageCache
 import com.comicreader.app.data.local.AppDatabase
@@ -39,5 +39,5 @@ object AppModule {
 
     @Provides
     @Singleton
-    fun providePanelDetector() = PanelDetector(PanelDetectionConfig())
+    fun providePanelDetector(): PanelDetectionEngine = XyCutPanelDetector()
 }

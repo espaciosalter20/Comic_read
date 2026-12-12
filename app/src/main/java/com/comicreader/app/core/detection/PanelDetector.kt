@@ -12,6 +12,9 @@ import kotlin.math.max
 import kotlin.math.min
 
 /**
+ * Detector original basado en rejilla global de calles (Sobel).
+ * Ya no se usa por defecto: ver [XyCutPanelDetector]. Se conserva como referencia.
+ *
  * Detector de paneles para cómics usando procesamiento de imágenes.
  * 
  * Algoritmo:

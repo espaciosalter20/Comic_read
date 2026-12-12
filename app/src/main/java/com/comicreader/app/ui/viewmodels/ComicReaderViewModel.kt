@@ -1,10 +1,9 @@
 package com.comicreader.app.ui.viewmodels
 
-import android.graphics.BitmapFactory
 import android.net.Uri
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
-import com.comicreader.app.core.detection.PanelDetector
+import com.comicreader.app.core.detection.PanelDetectionEngine
 import com.comicreader.app.core.epub.EpubOpener
 import com.comicreader.app.core.epub.EpubSession
 import com.comicreader.app.core.extractors.ExtractorFactory
@@ -28,7 +27,7 @@ class ComicReaderViewModel @Inject constructor(
     private val repository: ComicRepository,
     private val extractorFactory: ExtractorFactory,
     private val pageCache: PageCache,
-    private val panelDetector: PanelDetector,
+    private val panelDetector: PanelDetectionEngine,
     private val epubOpener: EpubOpener
 ) : ViewModel() {
     
@@ -206,21 +205,11 @@ class ComicReaderViewModel @Inject constructor(
      * Detecta paneles para todas las páginas
      */
     private suspend fun detectPanelsForPages(pages: List<ComicPage>): List<ComicPage> {
+        val direction = _readingSettings.value.readingDirection
         return pages.map { page ->
-            val bitmap = BitmapFactory.decodeFile(page.imagePath)
-            if (bitmap != null) {
-                val result = panelDetector.detectPanels(
-                    bitmap,
-                    _readingSettings.value.readingDirection
-                )
-                bitmap.recycle()
-                
-                when (result) {
-                    is PanelDetectionResult.Success -> page.copy(panels = result.panels)
-                    else -> page
-                }
-            } else {
-                page
+            when (val result = panelDetector.detect(page.imagePath, page.width, page.height, direction)) {
+                is PanelDetectionResult.Success -> page.copy(panels = result.panels)
+                else -> page
             }
         }
     }
@@ -235,20 +224,14 @@ class ComicReaderViewModel @Inject constructor(
             
             if (page.panels.isNotEmpty()) return@launch // Ya detectados
             
-            val bitmap = BitmapFactory.decodeFile(page.imagePath)
-            if (bitmap != null) {
-                val result = panelDetector.detectPanels(
-                    bitmap,
-                    _readingSettings.value.readingDirection
-                )
-                bitmap.recycle()
+            val result = panelDetector.detect(
+                page.imagePath, page.width, page.height, _readingSettings.value.readingDirection
+            )
+            if (result is PanelDetectionResult.Success) {
+                val updatedPages = state.pages.toMutableList()
+                updatedPages[pageIndex] = page.copy(panels = result.panels)
                 
-                if (result is PanelDetectionResult.Success) {
-                    val updatedPages = state.pages.toMutableList()
-                    updatedPages[pageIndex] = page.copy(panels = result.panels)
-                    
-                    _readingState.update { it?.copy(pages = updatedPages) }
-                }
+                _readingState.update { it?.copy(pages = updatedPages) }
             }
         }
     }
