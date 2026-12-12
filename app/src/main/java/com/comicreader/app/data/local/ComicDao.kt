@@ -33,6 +33,15 @@ interface ComicDao {
     )
     suspend fun updateProgress(id: Long, page: Int, panel: Int, timestamp: Long)
 
+    @Query(
+        "UPDATE comics SET epubLocator = :locator, currentPage = :page, totalPages = :total, " +
+            "lastReadTimestamp = :timestamp WHERE id = :id"
+    )
+    suspend fun updateEpubProgress(id: Long, locator: String, page: Int, total: Int, timestamp: Long)
+
+    @Query("SELECT epubLocator FROM comics WHERE id = :id")
+    suspend fun getEpubLocator(id: Long): String?
+
     @Query("UPDATE comics SET totalPages = :totalPages WHERE id = :id")
     suspend fun updateTotalPages(id: Long, totalPages: Int)
 

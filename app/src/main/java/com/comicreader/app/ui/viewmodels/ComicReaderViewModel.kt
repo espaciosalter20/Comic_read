@@ -5,6 +5,8 @@ import android.net.Uri
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.comicreader.app.core.detection.PanelDetector
+import com.comicreader.app.core.epub.EpubOpener
+import com.comicreader.app.core.epub.EpubSession
 import com.comicreader.app.core.extractors.ExtractorFactory
 import com.comicreader.app.core.extractors.PageCache
 import com.comicreader.app.data.models.*
@@ -15,6 +17,8 @@ import kotlinx.coroutines.FlowPreview
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.*
 import kotlinx.coroutines.launch
+import org.json.JSONObject
+import org.readium.r2.shared.publication.Locator
 import java.io.File
 import javax.inject.Inject
 
@@ -24,7 +28,8 @@ class ComicReaderViewModel @Inject constructor(
     private val repository: ComicRepository,
     private val extractorFactory: ExtractorFactory,
     private val pageCache: PageCache,
-    private val panelDetector: PanelDetector
+    private val panelDetector: PanelDetector,
+    private val epubOpener: EpubOpener
 ) : ViewModel() {
     
     private val sortOrder = MutableStateFlow(SortOrder.LAST_READ)
@@ -86,10 +91,7 @@ class ComicReaderViewModel @Inject constructor(
     fun importAndOpen(uri: Uri) {
         viewModelScope.launch {
             repository.importFromUri(uri)
-                .onSuccess { comic ->
-                    openComic(comic)
-                    _uiEvents.emit(UiEvent.NavigateToReader)
-                }
+                .onSuccess { comic -> openComic(comic) }
                 .onFailure { _uiEvents.emit(UiEvent.ShowError(it.message ?: "No se pudo importar")) }
         }
     }
@@ -114,6 +116,11 @@ class ComicReaderViewModel @Inject constructor(
                 return@launch
             }
             
+            if (comic.format == ComicFormat.EPUB) {
+                openEpub(comic, file)
+                return@launch
+            }
+            
             val extractor = extractorFactory.getExtractor(comic.format)
             if (extractor == null) {
                 _uiEvents.emit(UiEvent.ShowError("No se puede abrir este tipo de archivo"))
@@ -124,6 +131,7 @@ class ComicReaderViewModel @Inject constructor(
                 comic = comic,
                 isLoading = true
             )
+            _uiEvents.emit(UiEvent.NavigateToReader)
             
             extractor.extract(file, pageCache.getCacheDir()).collect { result ->
                 when (result) {
@@ -176,6 +184,22 @@ class ComicReaderViewModel @Inject constructor(
                 }
             }
         }
+    }
+    
+    /**
+     * Abre un EPUB con Readium y pide a la UI que lance el lector EPUB.
+     */
+    private suspend fun openEpub(comic: Comic, file: File) {
+        epubOpener.open(file)
+            .onSuccess { publication ->
+                val locator = repository.getEpubLocator(comic.id)
+                    ?.let { runCatching { Locator.fromJSON(JSONObject(it)) }.getOrNull() }
+                EpubSession.set(EpubSession.Opened(comic.id, publication, locator))
+                _uiEvents.emit(UiEvent.OpenEpubReader)
+            }
+            .onFailure {
+                _uiEvents.emit(UiEvent.ShowError("No se pudo abrir el EPUB: ${it.message}"))
+            }
     }
     
     /**
@@ -389,5 +413,6 @@ sealed class UiEvent {
     data class ShowError(val message: String) : UiEvent()
     data class ShowMessage(val message: String) : UiEvent()
     object NavigateToReader : UiEvent()
+    object OpenEpubReader : UiEvent()
     object NavigateBack : UiEvent()
 }
