@@ -47,7 +47,7 @@ Este documento recoge el diseño original de la aplicación (definido en el proy
 | Modos de lectura | Detección automática | Hecho: ComicInfo.xml (manga/webtoon) y forma de las páginas; la elección manual se recuerda por cómic |
 | Biblioteca y progreso | Room | Hecho: tabla `comics` con página, panel y posición EPUB |
 | Inyección de dependencias | Hilt | Hecho (`di/AppModule`) |
-| Biblioteca masonry + Material You | Colores de portadas | Pendiente |
+| Biblioteca | Cuadrícula 2:3, lista y mosaico opcional | Hecho: cuadrícula uniforme 2:3 por defecto, lista, y mosaico con proporción real solo si hay PDF/EPUB. Colores Material You de las portadas: pendiente |
 | OPDS | Komga, Kavita, Ubooquity | Pendiente |
 | Funciones diferenciadoras 1 a 7 | | Pendientes |
 

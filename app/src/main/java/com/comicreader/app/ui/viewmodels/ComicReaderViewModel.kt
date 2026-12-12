@@ -12,6 +12,8 @@ import com.comicreader.app.core.extractors.PageCache
 import com.comicreader.app.core.readingmode.ReadingLayout
 import com.comicreader.app.core.readingmode.ReadingLayoutDetector
 import com.comicreader.app.data.models.*
+import com.comicreader.app.data.preferences.LibraryLayout
+import com.comicreader.app.data.preferences.LibraryPreferences
 import com.comicreader.app.data.repository.ComicRepository
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -31,7 +33,8 @@ class ComicReaderViewModel @Inject constructor(
     private val extractorFactory: ExtractorFactory,
     private val pageCache: PageCache,
     private val panelDetector: PanelDetectionEngine,
-    private val epubOpener: EpubOpener
+    private val epubOpener: EpubOpener,
+    private val libraryPreferences: LibraryPreferences
 ) : ViewModel() {
     
     private val sortOrder = MutableStateFlow(SortOrder.LAST_READ)
@@ -41,9 +44,14 @@ class ComicReaderViewModel @Inject constructor(
     val libraryState: StateFlow<LibraryState> = combine(
         sortOrder.flatMapLatest { order -> repository.observeComics(order) },
         sortOrder,
-        searchQuery
-    ) { comics, order, query ->
+        searchQuery,
+        libraryPreferences.layout
+    ) { comics, order, query, layout ->
+        // El mosaico solo tiene sentido si hay portadas de proporciones distintas
+        val masonryAvailable = comics.any { it.format == ComicFormat.PDF || it.format == ComicFormat.EPUB }
         LibraryState(
+            layout = if (layout == LibraryLayout.MASONRY && !masonryAvailable) LibraryLayout.GRID else layout,
+            masonryAvailable = masonryAvailable,
             comics = if (query.isBlank()) comics
                      else comics.filter { it.title.contains(query, ignoreCase = true) },
             isLoading = false,
@@ -77,6 +85,10 @@ class ComicReaderViewModel @Inject constructor(
                 .debounce(PROGRESS_DEBOUNCE_MS)
                 .collect { (id, page, panel) -> repository.saveProgress(id, page, panel) }
         }
+    }
+    
+    fun setLibraryLayout(layout: LibraryLayout) {
+        viewModelScope.launch { libraryPreferences.setLayout(layout) }
     }
     
     fun setSortOrder(order: SortOrder) {
@@ -422,7 +434,9 @@ data class LibraryState(
     val comics: List<Comic> = emptyList(),
     val isLoading: Boolean = false,
     val searchQuery: String = "",
-    val sortOrder: SortOrder = SortOrder.TITLE
+    val sortOrder: SortOrder = SortOrder.TITLE,
+    val layout: LibraryLayout = LibraryLayout.GRID,
+    val masonryAvailable: Boolean = false
 )
 
 enum class SortOrder {
