@@ -24,7 +24,9 @@ data class ComicEntity(
     val currentPanel: Int = 0,
     val lastReadTimestamp: Long = 0,
     val addedTimestamp: Long = System.currentTimeMillis(),
-    val isFavorite: Boolean = false
+    val isFavorite: Boolean = false,
+    /** Posición de Readium (Locator en JSON) para los EPUB. */
+    val epubLocator: String? = null
 )
 
 fun ComicEntity.toModel() = Comic(

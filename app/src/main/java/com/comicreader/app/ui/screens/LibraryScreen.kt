@@ -116,10 +116,8 @@ fun LibraryScreen(
                 items(libraryState.comics) { comic ->
                     ComicCard(
                         comic = comic,
-                        onClick = {
-                            viewModel.openComic(comic)
-                            onNavigateToReader()
-                        }
+                        // El ViewModel navega al lector adecuado (imágenes o EPUB)
+                        onClick = { viewModel.openComic(comic) }
                     )
                 }
             }

@@ -84,6 +84,17 @@ class ComicRepository @Inject constructor(
         dao.updateProgress(comicId, page, panel, System.currentTimeMillis())
     }
 
+    /**
+     * Guarda la posición de un EPUB. El progreso se expresa en porcentaje
+     * (0-100) en currentPage/totalPages para que la biblioteca lo muestre.
+     */
+    suspend fun saveEpubProgress(comicId: Long, locatorJson: String, totalProgression: Double) {
+        val percent = (totalProgression * EPUB_PROGRESS_SCALE).toInt().coerceIn(0, EPUB_PROGRESS_SCALE)
+        dao.updateEpubProgress(comicId, locatorJson, percent, EPUB_PROGRESS_SCALE, System.currentTimeMillis())
+    }
+
+    suspend fun getEpubLocator(comicId: Long): String? = dao.getEpubLocator(comicId)
+
     suspend fun updateTotalPages(comicId: Long, totalPages: Int) {
         dao.updateTotalPages(comicId, totalPages)
     }
@@ -134,5 +145,6 @@ class ComicRepository @Inject constructor(
 
     private companion object {
         const val COVER_WIDTH = 400
+        const val EPUB_PROGRESS_SCALE = 100
     }
 }

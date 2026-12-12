@@ -240,7 +240,7 @@ class PdfExtractor(private val context: Context) : ComicExtractor {
 class ImageExtractor : ComicExtractor {
     
     override fun supports(format: ComicFormat): Boolean {
-        return format == ComicFormat.IMAGE || format == ComicFormat.EPUB
+        return format == ComicFormat.IMAGE
     }
     
     override suspend fun extract(file: File, cacheDir: File): Flow<ExtractionResult> = flow {

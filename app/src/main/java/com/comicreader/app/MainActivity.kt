@@ -55,6 +55,8 @@ fun ComicReaderApp(viewModel: ComicReaderViewModel) {
                 is com.comicreader.app.ui.viewmodels.UiEvent.NavigateToReader -> {
                     navController.navigate("reader") { launchSingleTop = true }
                 }
+                is com.comicreader.app.ui.viewmodels.UiEvent.OpenEpubReader ->
+                    context.startActivity(com.comicreader.app.ui.epub.EpubReaderActivity.intent(context))
                 is com.comicreader.app.ui.viewmodels.UiEvent.NavigateBack -> {
                     navController.popBackStack()
                 }
