@@ -47,13 +47,13 @@ Este documento recoge el diseño original de la aplicación (definido en el proy
 | Modos de lectura | Detección automática | Parcial: página, panel, continuo y webtoon, con elección manual |
 | Biblioteca y progreso | Room | Hecho: tabla `comics` con página, panel y posición EPUB |
 | Inyección de dependencias | Hilt | Hecho (`di/AppModule`) |
-| Biblioteca masonry + Material You | Colores de portadas | Pendiente |
+| Biblioteca | Cuadrícula 2:3, lista y mosaico opcional | Hecho: cuadrícula uniforme 2:3 por defecto, lista, y mosaico con proporción real solo si hay PDF/EPUB. Colores Material You de las portadas: pendiente |
 | OPDS | Komga, Kavita, Ubooquity | Pendiente |
 | Funciones diferenciadoras 1 a 7 | | Pendientes |
 
 ## Orden sugerido
 
-1. Biblioteca masonry con colores dinámicos y bottom sheet de metadatos.
+1. Colores dinámicos de las portadas y bottom sheet de metadatos.
 2. Detección automática del modo de lectura (americano, manga, webtoon).
 3. Servidores OPDS.
 4. Color Script Mode, como primera función diferenciadora.
