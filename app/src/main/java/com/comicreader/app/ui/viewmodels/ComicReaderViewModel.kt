@@ -1,27 +1,54 @@
 package com.comicreader.app.ui.viewmodels
 
-import android.app.Application
 import android.graphics.BitmapFactory
-import androidx.lifecycle.AndroidViewModel
+import android.net.Uri
+import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.comicreader.app.core.detection.PanelDetector
-import com.comicreader.app.core.detection.PanelDetectionConfig
+import com.comicreader.app.core.epub.EpubOpener
+import com.comicreader.app.core.epub.EpubSession
 import com.comicreader.app.core.extractors.ExtractorFactory
 import com.comicreader.app.core.extractors.PageCache
 import com.comicreader.app.data.models.*
+import com.comicreader.app.data.repository.ComicRepository
+import dagger.hilt.android.lifecycle.HiltViewModel
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.FlowPreview
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.*
 import kotlinx.coroutines.launch
+import org.json.JSONObject
+import org.readium.r2.shared.publication.Locator
 import java.io.File
+import javax.inject.Inject
 
-class ComicReaderViewModel(application: Application) : AndroidViewModel(application) {
+@OptIn(FlowPreview::class, ExperimentalCoroutinesApi::class)
+@HiltViewModel
+class ComicReaderViewModel @Inject constructor(
+    private val repository: ComicRepository,
+    private val extractorFactory: ExtractorFactory,
+    private val pageCache: PageCache,
+    private val panelDetector: PanelDetector,
+    private val epubOpener: EpubOpener
+) : ViewModel() {
     
-    private val extractorFactory = ExtractorFactory(application)
-    private val pageCache = PageCache(application)
-    private val panelDetector = PanelDetector(PanelDetectionConfig())
+    private val sortOrder = MutableStateFlow(SortOrder.LAST_READ)
+    private val searchQuery = MutableStateFlow("")
     
-    // Estado de la biblioteca
-    private val _libraryState = MutableStateFlow(LibraryState())
-    val libraryState: StateFlow<LibraryState> = _libraryState.asStateFlow()
+    // Estado de la biblioteca, alimentado por Room
+    val libraryState: StateFlow<LibraryState> = combine(
+        sortOrder.flatMapLatest { order -> repository.observeComics(order) },
+        sortOrder,
+        searchQuery
+    ) { comics, order, query ->
+        LibraryState(
+            comics = if (query.isBlank()) comics
+                     else comics.filter { it.title.contains(query, ignoreCase = true) },
+            isLoading = false,
+            searchQuery = query,
+            sortOrder = order
+        )
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), LibraryState(isLoading = true))
     
     // Estado de lectura
     private val _readingState = MutableStateFlow<ReadingState?>(null)
@@ -35,33 +62,76 @@ class ComicReaderViewModel(application: Application) : AndroidViewModel(applicat
     private val _uiEvents = MutableSharedFlow<UiEvent>()
     val uiEvents: SharedFlow<UiEvent> = _uiEvents.asSharedFlow()
     
-    /**
-     * Abre un archivo de cómic
-     */
-    fun openComic(file: File) {
+    private var openJob: Job? = null
+    
+    init {
+        // Guarda el progreso de lectura (página y panel) mientras se lee
         viewModelScope.launch {
-            val format = ComicFormat.fromExtension(file.extension)
-            if (format == null) {
-                _uiEvents.emit(UiEvent.ShowError("Formato no soportado: ${file.extension}"))
+            _readingState
+                .filterNotNull()
+                .filter { !it.isLoading && it.pages.isNotEmpty() && it.comic.id != 0L }
+                .map { Triple(it.comic.id, it.currentPage, it.currentPanel) }
+                .distinctUntilChanged()
+                .debounce(PROGRESS_DEBOUNCE_MS)
+                .collect { (id, page, panel) -> repository.saveProgress(id, page, panel) }
+        }
+    }
+    
+    fun setSortOrder(order: SortOrder) {
+        sortOrder.value = order
+    }
+    
+    fun setSearchQuery(query: String) {
+        searchQuery.value = query
+    }
+    
+    /**
+     * Importa un archivo elegido con el selector del sistema y lo abre.
+     */
+    fun importAndOpen(uri: Uri) {
+        viewModelScope.launch {
+            repository.importFromUri(uri)
+                .onSuccess { comic -> openComic(comic) }
+                .onFailure { _uiEvents.emit(UiEvent.ShowError(it.message ?: "No se pudo importar")) }
+        }
+    }
+    
+    fun toggleFavorite(comic: Comic) {
+        viewModelScope.launch { repository.setFavorite(comic.id, !comic.isFavorite) }
+    }
+    
+    fun deleteComic(comic: Comic) {
+        viewModelScope.launch { repository.delete(comic) }
+    }
+    
+    /**
+     * Abre un cómic de la biblioteca y retoma donde se dejó.
+     */
+    fun openComic(comic: Comic) {
+        openJob?.cancel()
+        openJob = viewModelScope.launch {
+            val file = File(comic.filePath)
+            if (!file.exists()) {
+                _uiEvents.emit(UiEvent.ShowError("El archivo ya no existe: ${file.name}"))
                 return@launch
             }
             
-            val extractor = extractorFactory.getExtractor(format)
+            if (comic.format == ComicFormat.EPUB) {
+                openEpub(comic, file)
+                return@launch
+            }
+            
+            val extractor = extractorFactory.getExtractor(comic.format)
             if (extractor == null) {
                 _uiEvents.emit(UiEvent.ShowError("No se puede abrir este tipo de archivo"))
                 return@launch
             }
             
-            val comic = Comic(
-                title = file.nameWithoutExtension,
-                filePath = file.absolutePath,
-                format = format
-            )
-            
             _readingState.value = ReadingState(
                 comic = comic,
                 isLoading = true
             )
+            _uiEvents.emit(UiEvent.NavigateToReader)
             
             extractor.extract(file, pageCache.getCacheDir()).collect { result ->
                 when (result) {
@@ -80,11 +150,24 @@ class ComicReaderViewModel(application: Application) : AndroidViewModel(applicat
                             result.pages
                         }
                         
+                        if (comic.totalPages != pages.size) {
+                            repository.updateTotalPages(comic.id, pages.size)
+                        }
+                        if (comic.coverPath == null) {
+                            pages.firstOrNull()?.let { repository.saveCover(comic.id, it.imagePath) }
+                        }
+                        
+                        val startPage = comic.currentPage.coerceIn(0, (pages.size - 1).coerceAtLeast(0))
+                        val startPanel = comic.currentPanel
+                            .coerceIn(0, ((pages.getOrNull(startPage)?.panels?.size ?: 1) - 1).coerceAtLeast(0))
+                        
                         _readingState.update { state ->
                             state?.copy(
                                 isLoading = false,
                                 error = null,
                                 pages = pages,
+                                currentPage = startPage,
+                                currentPanel = startPanel,
                                 comic = comic.copy(totalPages = pages.size)
                             )
                         }
@@ -101,6 +184,22 @@ class ComicReaderViewModel(application: Application) : AndroidViewModel(applicat
                 }
             }
         }
+    }
+    
+    /**
+     * Abre un EPUB con Readium y pide a la UI que lance el lector EPUB.
+     */
+    private suspend fun openEpub(comic: Comic, file: File) {
+        epubOpener.open(file)
+            .onSuccess { publication ->
+                val locator = repository.getEpubLocator(comic.id)
+                    ?.let { runCatching { Locator.fromJSON(JSONObject(it)) }.getOrNull() }
+                EpubSession.set(EpubSession.Opened(comic.id, publication, locator))
+                _uiEvents.emit(UiEvent.OpenEpubReader)
+            }
+            .onFailure {
+                _uiEvents.emit(UiEvent.ShowError("No se pudo abrir el EPUB: ${it.message}"))
+            }
     }
     
     /**
@@ -265,6 +364,14 @@ class ComicReaderViewModel(application: Application) : AndroidViewModel(applicat
      * Cierra el cómic actual
      */
     fun closeComic() {
+        val state = _readingState.value
+        openJob?.cancel()
+        if (state != null && !state.isLoading && state.comic.id != 0L) {
+            // Guardado inmediato al salir, sin esperar al debounce
+            viewModelScope.launch {
+                repository.saveProgress(state.comic.id, state.currentPage, state.currentPanel)
+            }
+        }
         _readingState.value = null
     }
     
@@ -278,11 +385,8 @@ class ComicReaderViewModel(application: Application) : AndroidViewModel(applicat
         }
     }
     
-    override fun onCleared() {
-        super.onCleared()
-        viewModelScope.launch {
-            pageCache.clearCache()
-        }
+    private companion object {
+        const val PROGRESS_DEBOUNCE_MS = 500L
     }
 }
  
@@ -309,5 +413,6 @@ sealed class UiEvent {
     data class ShowError(val message: String) : UiEvent()
     data class ShowMessage(val message: String) : UiEvent()
     object NavigateToReader : UiEvent()
+    object OpenEpubReader : UiEvent()
     object NavigateBack : UiEvent()
 }

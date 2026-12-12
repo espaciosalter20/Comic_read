@@ -1,0 +1,43 @@
+package com.comicreader.app.di
+
+import android.content.Context
+import androidx.room.Room
+import com.comicreader.app.core.detection.PanelDetectionConfig
+import com.comicreader.app.core.detection.PanelDetector
+import com.comicreader.app.core.extractors.ExtractorFactory
+import com.comicreader.app.core.extractors.PageCache
+import com.comicreader.app.data.local.AppDatabase
+import com.comicreader.app.data.local.ComicDao
+import dagger.Module
+import dagger.Provides
+import dagger.hilt.InstallIn
+import dagger.hilt.android.qualifiers.ApplicationContext
+import dagger.hilt.components.SingletonComponent
+import javax.inject.Singleton
+
+@Module
+@InstallIn(SingletonComponent::class)
+object AppModule {
+
+    @Provides
+    @Singleton
+    fun provideDatabase(@ApplicationContext context: Context): AppDatabase =
+        Room.databaseBuilder(context, AppDatabase::class.java, AppDatabase.NAME)
+            .addMigrations(AppDatabase.MIGRATION_1_2)
+            .build()
+
+    @Provides
+    fun provideComicDao(db: AppDatabase): ComicDao = db.comicDao()
+
+    @Provides
+    @Singleton
+    fun provideExtractorFactory(@ApplicationContext context: Context) = ExtractorFactory(context)
+
+    @Provides
+    @Singleton
+    fun providePageCache(@ApplicationContext context: Context) = PageCache(context)
+
+    @Provides
+    @Singleton
+    fun providePanelDetector() = PanelDetector(PanelDetectionConfig())
+}

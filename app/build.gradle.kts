@@ -2,6 +2,8 @@ plugins {
     id("com.android.application")
     id("org.jetbrains.kotlin.android")
     id("org.jetbrains.kotlin.plugin.compose")
+    id("com.google.devtools.ksp")
+    id("com.google.dagger.hilt.android")
 }
 
 android {
@@ -42,6 +44,10 @@ android {
     }
 }
 
+ksp {
+    arg("room.schemaLocation", "$projectDir/schemas")
+}
+
 dependencies {
     // Core Android
     implementation("androidx.core:core-ktx:1.15.0")
@@ -70,10 +76,28 @@ dependencies {
     // Archivos comprimidos - ZIP y RAR
     implementation("net.lingala.zip4j:zip4j:2.11.5")
     implementation("com.github.junrar:junrar:7.5.5")
+    // 7-Zip nativo (NDK) para RAR5; JUnrar queda como respaldo para RAR4
+    implementation("com.github.omicronapps:7-Zip-JBinding-4Android:Release-16.02-2.02")
     
     // PDF
     implementation("com.tom-roush:pdfbox-android:2.0.27.0")
     
+    // Hilt (inyección de dependencias)
+    implementation("com.google.dagger:hilt-android:2.52")
+    ksp("com.google.dagger:hilt-android-compiler:2.52")
+    implementation("androidx.hilt:hilt-navigation-compose:1.2.0")
+
+    // Room (biblioteca y progreso de lectura)
+    implementation("androidx.room:room-runtime:2.6.1")
+    implementation("androidx.room:room-ktx:2.6.1")
+    ksp("androidx.room:room-compiler:2.6.1")
+
+    // EPUB con Readium
+    implementation("org.readium.kotlin-toolkit:readium-shared:3.1.2")
+    implementation("org.readium.kotlin-toolkit:readium-streamer:3.1.2")
+    implementation("org.readium.kotlin-toolkit:readium-navigator:3.1.2")
+    implementation("androidx.fragment:fragment-ktx:1.8.5")
+
     // DataStore para preferencias
     implementation("androidx.datastore:datastore-preferences:1.1.1")
     

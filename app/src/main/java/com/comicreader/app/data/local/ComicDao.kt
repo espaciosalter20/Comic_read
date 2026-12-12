@@ -1,0 +1,56 @@
+package com.comicreader.app.data.local
+
+import androidx.room.Dao
+import androidx.room.Insert
+import androidx.room.OnConflictStrategy
+import androidx.room.Query
+import kotlinx.coroutines.flow.Flow
+
+@Dao
+interface ComicDao {
+
+    @Query("SELECT * FROM comics ORDER BY title COLLATE NOCASE ASC")
+    fun observeByTitle(): Flow<List<ComicEntity>>
+
+    @Query("SELECT * FROM comics ORDER BY addedTimestamp DESC")
+    fun observeByDateAdded(): Flow<List<ComicEntity>>
+
+    @Query("SELECT * FROM comics ORDER BY lastReadTimestamp DESC")
+    fun observeByLastRead(): Flow<List<ComicEntity>>
+
+    @Query("SELECT * FROM comics WHERE id = :id")
+    suspend fun getById(id: Long): ComicEntity?
+
+    @Query("SELECT * FROM comics WHERE filePath = :filePath LIMIT 1")
+    suspend fun getByPath(filePath: String): ComicEntity?
+
+    @Insert(onConflict = OnConflictStrategy.IGNORE)
+    suspend fun insert(comic: ComicEntity): Long
+
+    @Query(
+        "UPDATE comics SET currentPage = :page, currentPanel = :panel, " +
+            "lastReadTimestamp = :timestamp WHERE id = :id"
+    )
+    suspend fun updateProgress(id: Long, page: Int, panel: Int, timestamp: Long)
+
+    @Query(
+        "UPDATE comics SET epubLocator = :locator, currentPage = :page, totalPages = :total, " +
+            "lastReadTimestamp = :timestamp WHERE id = :id"
+    )
+    suspend fun updateEpubProgress(id: Long, locator: String, page: Int, total: Int, timestamp: Long)
+
+    @Query("SELECT epubLocator FROM comics WHERE id = :id")
+    suspend fun getEpubLocator(id: Long): String?
+
+    @Query("UPDATE comics SET totalPages = :totalPages WHERE id = :id")
+    suspend fun updateTotalPages(id: Long, totalPages: Int)
+
+    @Query("UPDATE comics SET coverPath = :coverPath WHERE id = :id")
+    suspend fun updateCover(id: Long, coverPath: String)
+
+    @Query("UPDATE comics SET isFavorite = :favorite WHERE id = :id")
+    suspend fun setFavorite(id: Long, favorite: Boolean)
+
+    @Query("DELETE FROM comics WHERE id = :id")
+    suspend fun delete(id: Long)
+}
