@@ -71,16 +71,17 @@ app/
 - **Jetpack Compose** - UI moderna declarativa
 - **Coroutines & Flow** - Programación asíncrona
 - **Coil** - Carga de imágenes
-- **Room** - Base de datos local
 - **Navigation Compose** - Navegación
 - **Zip4j** - Extracción de ZIP/CBZ
 - **JUnrar** - Extracción de RAR/CBR
 - **PDFBox-Android** - Lectura de PDFs
-- **EPUBLib** - Lectura de EPUBs
+- **DataStore** - Preferencias
+
+> EPUB: de momento se trata como contenedor de imágenes (`ImageExtractor`). La lectura de EPUB de texto con Readium está pendiente, ver [docs/VISION.md](docs/VISION.md).
 
 ## 📱 Requisitos
 
-- Android 7.0 (API 24) o superior
+- Android 8.0 (API 26) o superior
 - Aproximadamente 50MB de espacio
 
 ## 🚀 Instalación
@@ -91,8 +92,8 @@ app/
 4. Ejecuta en un dispositivo o emulador
 
 ```bash
-git clone <repo-url>
-cd comic-reader
+git clone https://github.com/espaciosalter20/Comic_read.git
+cd Comic_read
 ./gradlew assembleDebug
 ```
 
@@ -145,6 +146,10 @@ data class PanelDetectionConfig(
     val mergeOverlapThreshold: Float = 0.3f // Umbral de fusión
 )
 ```
+
+## 🧭 Visión y hoja de ruta
+
+El diseño completo de ComicVerse (filosofía de interfaz, funciones diferenciadoras y arquitectura objetivo) está en [docs/VISION.md](docs/VISION.md).
 
 ## 📄 Licencia
 
