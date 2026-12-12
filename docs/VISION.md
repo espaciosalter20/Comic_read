@@ -40,21 +40,21 @@ Este documento recoge el diseño original de la aplicación (definido en el proy
 |---|---|---|
 | UI | Compose + Material 3 | Hecho (`ui/screens`, `ui/theme`) |
 | CBZ / ZIP | zip4j | Hecho (`ZipExtractor`) |
-| CBR / RAR | unrar nativo vía NDK | Parcial: JUnrar en Java (`RarExtractor`), sin NDK. JUnrar no abre RAR5 |
+| CBR / RAR | unrar nativo vía NDK | Hecho con 7-Zip nativo (NDK) vía 7-Zip-JBinding, abre RAR5; JUnrar de respaldo |
 | PDF | Renderizado de páginas | Hecho con `PdfRenderer` de Android (`PdfExtractor`); PdfBox-Android también está incluido |
-| EPUB | Readium | Pendiente: hoy se trata como contenedor de imágenes (`ImageExtractor`) |
-| Detección de paneles | MLKit | Parcial: algoritmo propio por gutters y Sobel (`PanelDetector`), sin MLKit |
+| EPUB | Readium | Hecho: Readium 3.1 (`EpubReaderActivity`), posición guardada |
+| Detección de paneles | MLKit | Parcial: corte recursivo XY (`XyCut`) detrás de `PanelDetectionEngine`. MLKit no trae detector de viñetas: hace falta un modelo TFLite entrenado |
 | Modos de lectura | Detección automática | Parcial: página, panel, continuo y webtoon, con elección manual |
-| Biblioteca y progreso | Room | Pendiente: no hay base de datos; preferencias con DataStore |
-| Inyección de dependencias | Hilt | Pendiente: los objetos se crean a mano en el ViewModel |
+| Biblioteca y progreso | Room | Hecho: tabla `comics` con página, panel y posición EPUB |
+| Inyección de dependencias | Hilt | Hecho (`di/AppModule`) |
 | Biblioteca masonry + Material You | Colores de portadas | Pendiente |
 | OPDS | Komga, Kavita, Ubooquity | Pendiente |
 | Funciones diferenciadoras 1 a 7 | | Pendientes |
 
 ## Orden sugerido
 
-1. Room para biblioteca y progreso de lectura, y Hilt para la inyección de dependencias.
-2. EPUB con Readium.
-3. Biblioteca masonry con colores dinámicos y bottom sheet de metadatos.
-4. Detección de paneles con MLKit, manteniendo `PanelDetector` como respaldo.
-5. Color Script Mode, como primera función diferenciadora.
+1. Biblioteca masonry con colores dinámicos y bottom sheet de metadatos.
+2. Detección automática del modo de lectura (americano, manga, webtoon).
+3. Servidores OPDS.
+4. Color Script Mode, como primera función diferenciadora.
+5. Modelo ML de viñetas conectado a `PanelDetectionEngine` cuando haya datos para entrenarlo.

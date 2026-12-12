@@ -25,6 +25,9 @@ jobs:
     - name: Setup Gradle
       uses: gradle/actions/setup-gradle@v3
     
+    - name: Unit tests
+      run: ./gradlew testDebugUnitTest --no-daemon
+    
     - name: Build Debug APK
       run: ./gradlew assembleDebug --no-daemon
     
