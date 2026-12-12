@@ -7,7 +7,10 @@ import com.comicreader.app.core.detection.PanelDetectionEngine
 import com.comicreader.app.core.epub.EpubOpener
 import com.comicreader.app.core.epub.EpubSession
 import com.comicreader.app.core.extractors.ExtractorFactory
+import com.comicreader.app.core.extractors.ComicInfoReader
 import com.comicreader.app.core.extractors.PageCache
+import com.comicreader.app.core.readingmode.ReadingLayout
+import com.comicreader.app.core.readingmode.ReadingLayoutDetector
 import com.comicreader.app.data.models.*
 import com.comicreader.app.data.repository.ComicRepository
 import dagger.hilt.android.lifecycle.HiltViewModel
@@ -143,6 +146,10 @@ class ComicReaderViewModel @Inject constructor(
                         }
                     }
                     is ExtractionResult.Success -> {
+                        // El modo y la dirección se fijan antes de detectar viñetas,
+                        // porque el orden de las viñetas depende de la dirección.
+                        applyReadingLayout(comic, file, result.pages)
+                        
                         val pages = if (_readingSettings.value.autoDetectPanels) {
                             detectPanelsForPages(result.pages)
                         } else {
@@ -183,6 +190,34 @@ class ComicReaderViewModel @Inject constructor(
                 }
             }
         }
+    }
+    
+    /**
+     * Usa el modo y la dirección que el usuario eligió para este cómic; si no
+     * eligió, los deduce de ComicInfo.xml y de la forma de las páginas.
+     */
+    private suspend fun applyReadingLayout(comic: Comic, file: File, pages: List<ComicPage>) {
+        val mode: ReadingMode
+        val direction: ReadingDirection
+        if (comic.readingMode != null && comic.readingDirection != null) {
+            mode = comic.readingMode
+            direction = comic.readingDirection
+        } else {
+            val detected = ReadingLayoutDetector.detect(
+                comicInfoXml = ComicInfoReader.read(file, comic.format),
+                pageSizes = pages.map { it.width to it.height }
+            )
+            mode = comic.readingMode ?: detected.mode
+            direction = comic.readingDirection ?: detected.direction
+            when (detected.reason) {
+                ReadingLayout.Reason.COMIC_INFO_MANGA ->
+                    _uiEvents.emit(UiEvent.ShowMessage("Manga detectado: lectura de derecha a izquierda"))
+                ReadingLayout.Reason.COMIC_INFO_WEBTOON, ReadingLayout.Reason.TALL_PAGES ->
+                    _uiEvents.emit(UiEvent.ShowMessage("Webtoon detectado: scroll vertical"))
+                ReadingLayout.Reason.DEFAULT -> Unit
+            }
+        }
+        _readingSettings.update { it.copy(readingMode = mode, readingDirection = direction) }
     }
     
     /**
@@ -320,6 +355,10 @@ class ComicReaderViewModel @Inject constructor(
      */
     fun setReadingMode(mode: ReadingMode) {
         _readingSettings.update { it.copy(readingMode = mode) }
+        // Recordar la elección para este cómic (prevalece sobre la detección)
+        _readingState.value?.comic?.id?.takeIf { it != 0L }?.let { id ->
+            viewModelScope.launch { repository.setReadingMode(id, mode) }
+        }
     }
     
     /**
@@ -327,6 +366,9 @@ class ComicReaderViewModel @Inject constructor(
      */
     fun setReadingDirection(direction: ReadingDirection) {
         _readingSettings.update { it.copy(readingDirection = direction) }
+        _readingState.value?.comic?.id?.takeIf { it != 0L }?.let { id ->
+            viewModelScope.launch { repository.setReadingDirection(id, direction) }
+        }
         
         // Re-detectar paneles con nueva dirección
         viewModelScope.launch {
