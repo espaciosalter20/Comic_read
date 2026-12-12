@@ -31,6 +31,8 @@ android {
     }
     
     compileOptions {
+        // Readium usa APIs de java.time y similares
+        isCoreLibraryDesugaringEnabled = true
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
     }
@@ -91,6 +93,8 @@ dependencies {
     implementation("androidx.room:room-runtime:2.6.1")
     implementation("androidx.room:room-ktx:2.6.1")
     ksp("androidx.room:room-compiler:2.6.1")
+
+    coreLibraryDesugaring("com.android.tools:desugar_jdk_libs:2.1.3")
 
     // EPUB con Readium
     implementation("org.readium.kotlin-toolkit:readium-shared:3.1.2")
