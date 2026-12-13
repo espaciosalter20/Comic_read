@@ -1,0 +1,35 @@
+name: APK de prueba
+
+# Solo se ejecuta en esta rama: compila main y publica el APK como pre-release.
+on:
+  push:
+    branches: [ claude/apk-prueba ]
+
+permissions:
+  contents: write
+
+jobs:
+  apk:
+    runs-on: ubuntu-latest
+    steps:
+    - uses: actions/checkout@v5
+      with:
+        ref: main
+    - uses: actions/setup-java@v5
+      with:
+        java-version: '17'
+        distribution: 'temurin'
+    - uses: gradle/actions/setup-gradle@v3
+    - name: Build Debug APK
+      run: ./gradlew assembleDebug --no-daemon
+    - name: Publicar pre-release
+      env:
+        GH_TOKEN: ${{ github.token }}
+      run: |
+        SHA=$(git rev-parse --short HEAD)
+        TAG="prueba-$SHA"
+        cp app/build/outputs/apk/debug/app-debug.apk "ComicVerse-prueba-$SHA.apk"
+        gh release create "$TAG" "ComicVerse-prueba-$SHA.apk" \
+          --repo "$GITHUB_REPOSITORY" --target main --prerelease \
+          --title "APK de prueba ($SHA)" \
+          --notes "Compilación debug de main ($SHA) para probar en el teléfono. No es una versión final."
