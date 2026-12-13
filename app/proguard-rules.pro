@@ -61,3 +61,6 @@
     java.lang.Object writeReplace();
     java.lang.Object readResolve();
 }
+
+# DTOs de las APIs de metadatos (Gson por reflexión)
+-keep class com.comicreader.app.data.remote.** { *; }

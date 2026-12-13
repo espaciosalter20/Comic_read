@@ -2,6 +2,7 @@ package com.comicreader.app.ui.viewmodels
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.comicreader.app.core.extractors.BookMetadataReader
 import com.comicreader.app.core.extractors.ComicInfoReader
 import com.comicreader.app.core.readingmode.ComicInfo
 import com.comicreader.app.data.metadata.LookupStatus
@@ -58,6 +59,10 @@ class MetadataViewModel @Inject constructor(
     val autoMetadata: StateFlow<Boolean> = preferences.autoMetadata
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), true)
 
+    val googleBooksKey: StateFlow<String?> = credentials.googleBooksKey
+
+    fun saveGoogleBooksKey(key: String?) = credentials.saveGoogleBooksKey(key)
+
     val metronUser: StateFlow<String?> = credentials.metron
         .map { it?.username }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), credentials.metron.value?.username)
@@ -112,11 +117,16 @@ class MetadataViewModel @Inject constructor(
 
     fun openSearch(comic: Comic) {
         viewModelScope.launch {
-            val info = ComicInfoReader.read(File(comic.filePath), comic.format)?.let { ComicInfo.parse(it) }
+            val file = File(comic.filePath)
+            val info = ComicInfoReader.read(file, comic.format)?.let { ComicInfo.parse(it) }
             val existing = repository.get(comic.id)
             val source = existing?.source ?: repository.sourceFor(comic, info)
-            val parsed = repository.parse(comic)
-            _search.value = MetadataSearchState(comic, source, info?.series ?: parsed.series)
+            val book = if (BookMetadataReader.handles(comic.format)) BookMetadataReader.read(file, comic.format) else null
+            val query = when {
+                source.isBook && book != null -> repository.bookQuery(book)
+                else -> info?.series ?: book?.title ?: repository.parse(comic).series
+            }
+            _search.value = MetadataSearchState(comic, source, query)
             runSearch()
         }
     }

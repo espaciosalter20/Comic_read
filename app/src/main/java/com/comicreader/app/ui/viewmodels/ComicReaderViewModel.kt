@@ -7,7 +7,9 @@ import com.comicreader.app.core.detection.PanelDetectionEngine
 import com.comicreader.app.core.epub.EpubOpener
 import com.comicreader.app.core.epub.EpubSession
 import com.comicreader.app.core.extractors.ExtractorFactory
+import com.comicreader.app.core.extractors.BookMetadataReader
 import com.comicreader.app.core.extractors.ComicInfoReader
+import com.comicreader.app.core.extractors.toComicInfo
 import com.comicreader.app.core.extractors.PageCache
 import com.comicreader.app.core.readingmode.ComicInfo
 import com.comicreader.app.core.readingmode.ReadingLayout
@@ -149,10 +151,16 @@ class ComicReaderViewModel @Inject constructor(
             }
         }
         viewModelScope.launch {
-            val info = ComicInfoReader.read(File(comic.filePath), comic.format)?.let { ComicInfo.parse(it) }
+            val file = File(comic.filePath)
+            // EPUB y PDF: content.opf o propiedades del documento; cómics: ComicInfo.xml
+            val book = if (BookMetadataReader.handles(comic.format)) {
+                BookMetadataReader.read(file, comic.format, withFileName = false)?.takeIf { !it.isEmpty || it.description != null }
+            } else null
+            val info = book?.toComicInfo()
+                ?: ComicInfoReader.read(file, comic.format)?.let { ComicInfo.parse(it) }
             val size = runCatching { repository.fileSize(comic) }.getOrDefault(0L)
             _details.update { d ->
-                if (d?.comic?.id == comic.id) d.copy(info = info, fileSizeBytes = size, isLoading = false) else d
+                if (d?.comic?.id == comic.id) d.copy(info = info, isbn = book?.isbn, fileSizeBytes = size, isLoading = false) else d
             }
         }
     }
@@ -482,6 +490,8 @@ class ComicReaderViewModel @Inject constructor(
 data class ComicDetails(
     val comic: Comic,
     val info: ComicInfo? = null,
+    /** ISBN incrustado en el EPUB/PDF o encontrado en sus páginas. */
+    val isbn: String? = null,
     val fileSizeBytes: Long = 0,
     val isLoading: Boolean = false,
     val online: OnlineMetadata? = null

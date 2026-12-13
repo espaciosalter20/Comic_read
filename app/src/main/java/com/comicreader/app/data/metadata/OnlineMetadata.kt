@@ -10,7 +10,14 @@ import androidx.room.Query
 import com.comicreader.app.data.local.ComicEntity
 import kotlinx.coroutines.flow.Flow
 
-enum class MetadataSource(val label: String) { METRON("Metron"), ANILIST("AniList") }
+enum class MetadataSource(val label: String) {
+    METRON("Metron"),
+    ANILIST("AniList"),
+    OPEN_LIBRARY("Open Library"),
+    GOOGLE_BOOKS("Google Books");
+
+    val isBook: Boolean get() = this == OPEN_LIBRARY || this == GOOGLE_BOOKS
+}
 
 enum class LookupStatus {
     /** Encontrado automáticamente con buena puntuación. */
@@ -53,7 +60,11 @@ data class OnlineMetadata(
     val coverUrl: String? = null,
     val siteUrl: String? = null,
     val pageCount: Int? = null,
-    val updatedAt: Long = System.currentTimeMillis()
+    val updatedAt: Long = System.currentTimeMillis(),
+    /** Id del servicio cuando no es numérico (Open Library, Google Books). */
+    val remoteKey: String? = null,
+    val isbn: String? = null,
+    val language: String? = null
 )
 
 @Dao
@@ -78,11 +89,20 @@ interface OnlineMetadataDao {
 /** Un resultado de búsqueda para que el usuario elija. */
 data class MetadataCandidate(
     val source: MetadataSource,
-    val remoteId: Long,
+    /** Id en el servicio: número en Metron/AniList, clave de texto en los de libros. */
+    val remoteId: String,
     val title: String,
     val subtitle: String?,
     val number: String?,
     val year: Int?,
     val coverUrl: String?,
-    val score: Double
+    val score: Double,
+    // Lo que ya trae el resultado de búsqueda de libros, para no pedirlo otra vez
+    val authors: String? = null,
+    val publisher: String? = null,
+    val isbn: String? = null,
+    val pageCount: Int? = null,
+    val summary: String? = null,
+    val genres: String? = null,
+    val language: String? = null
 )

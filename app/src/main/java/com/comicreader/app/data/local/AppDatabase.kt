@@ -9,7 +9,7 @@ import com.comicreader.app.data.metadata.OnlineMetadataDao
 
 @Database(
     entities = [ComicEntity::class, OnlineMetadata::class],
-    version = 5,
+    version = 6,
     exportSchema = true
 )
 abstract class AppDatabase : RoomDatabase() {
@@ -42,6 +42,15 @@ abstract class AppDatabase : RoomDatabase() {
         }
 
         /** v5: caché de metadatos de Metron y AniList. */
+        /** Metadatos de libros: clave de texto del servicio, ISBN e idioma. */
+        val MIGRATION_5_6 = object : Migration(5, 6) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE `online_metadata` ADD COLUMN `remoteKey` TEXT")
+                db.execSQL("ALTER TABLE `online_metadata` ADD COLUMN `isbn` TEXT")
+                db.execSQL("ALTER TABLE `online_metadata` ADD COLUMN `language` TEXT")
+            }
+        }
+
         val MIGRATION_4_5 = object : Migration(4, 5) {
             override fun migrate(db: SupportSQLiteDatabase) {
                 db.execSQL(
