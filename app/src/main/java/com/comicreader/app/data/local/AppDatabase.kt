@@ -4,14 +4,17 @@ import androidx.room.Database
 import androidx.room.RoomDatabase
 import androidx.room.migration.Migration
 import androidx.sqlite.db.SupportSQLiteDatabase
+import com.comicreader.app.data.metadata.OnlineMetadata
+import com.comicreader.app.data.metadata.OnlineMetadataDao
 
 @Database(
-    entities = [ComicEntity::class],
-    version = 4,
+    entities = [ComicEntity::class, OnlineMetadata::class],
+    version = 5,
     exportSchema = true
 )
 abstract class AppDatabase : RoomDatabase() {
     abstract fun comicDao(): ComicDao
+    abstract fun onlineMetadataDao(): OnlineMetadataDao
 
     companion object {
         const val NAME = "comicverse.db"
@@ -35,6 +38,24 @@ abstract class AppDatabase : RoomDatabase() {
         val MIGRATION_3_4 = object : Migration(3, 4) {
             override fun migrate(db: SupportSQLiteDatabase) {
                 db.execSQL("ALTER TABLE comics ADD COLUMN coverSeedColor INTEGER")
+            }
+        }
+
+        /** v5: caché de metadatos de Metron y AniList. */
+        val MIGRATION_4_5 = object : Migration(4, 5) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `online_metadata` (
+                        `comicId` INTEGER NOT NULL, `source` TEXT NOT NULL, `status` TEXT NOT NULL,
+                        `remoteId` INTEGER, `title` TEXT, `series` TEXT, `number` TEXT, `year` INTEGER,
+                        `writers` TEXT, `artists` TEXT, `publisher` TEXT, `summary` TEXT, `genres` TEXT,
+                        `coverUrl` TEXT, `siteUrl` TEXT, `pageCount` INTEGER, `updatedAt` INTEGER NOT NULL,
+                        PRIMARY KEY(`comicId`),
+                        FOREIGN KEY(`comicId`) REFERENCES `comics`(`id`) ON UPDATE NO ACTION ON DELETE CASCADE
+                    )
+                    """.trimIndent()
+                )
             }
         }
     }

@@ -9,16 +9,19 @@ import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.FavoriteBorder
 import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
+import com.comicreader.app.data.metadata.LookupStatus
 import com.comicreader.app.data.models.ComicFormat
 import com.comicreader.app.ui.viewmodels.ComicDetails
 import java.text.DateFormat
@@ -36,10 +39,19 @@ fun ComicDetailsSheet(
     onDismiss: () -> Unit,
     onRead: () -> Unit,
     onToggleFavorite: () -> Unit,
-    onDelete: () -> Unit
+    onDelete: () -> Unit,
+    onSearchData: () -> Unit
 ) {
     val comic = details.comic
     val info = details.info
+    // ComicInfo.xml manda; lo encontrado en línea solo rellena huecos
+    val online = details.online?.takeIf { it.status == LookupStatus.MATCHED || it.status == LookupStatus.CONFIRMED }
+    val series = info?.series ?: online?.series
+    val number = info?.number ?: online?.number
+    val title = info?.title ?: online?.title?.takeIf { it != online?.series } ?: comic.title
+    val writer = info?.writer ?: online?.writers
+    val artist = info?.penciller ?: online?.artists
+    val summary = info?.summary ?: online?.summary
     var confirmDelete by remember { mutableStateOf(false) }
 
     ModalBottomSheet(
@@ -73,21 +85,21 @@ fun ComicDetailsSheet(
                 }
                 Spacer(Modifier.width(16.dp))
                 Column(Modifier.weight(1f)) {
-                    info?.series?.let { series ->
+                    series?.let { s ->
                         Text(
-                            listOfNotNull(series, info.number?.let { "#$it" }).joinToString(" "),
+                            listOfNotNull(s, number?.let { "#$it" }).joinToString(" "),
                             style = MaterialTheme.typography.labelLarge,
                             color = MaterialTheme.colorScheme.primary
                         )
                     }
                     Text(
-                        info?.title ?: comic.title,
+                        title,
                         style = MaterialTheme.typography.titleLarge,
                         fontWeight = FontWeight.SemiBold,
                         maxLines = 3,
                         overflow = TextOverflow.Ellipsis
                     )
-                    val byline = listOfNotNull(info?.writer, info?.penciller).distinct().joinToString(" · ")
+                    val byline = listOfNotNull(writer, artist).distinct().joinToString(" · ")
                     if (byline.isNotEmpty()) {
                         Text(byline, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
@@ -131,7 +143,7 @@ fun ComicDetailsSheet(
                 }
             }
 
-            info?.summary?.let {
+            summary?.let {
                 Spacer(Modifier.height(20.dp))
                 Text("Sinopsis", style = MaterialTheme.typography.titleSmall)
                 Spacer(Modifier.height(4.dp))
@@ -143,12 +155,12 @@ fun ComicDetailsSheet(
             Spacer(Modifier.height(4.dp))
             val dateFormat = remember { DateFormat.getDateInstance(DateFormat.MEDIUM, Locale.getDefault()) }
             val rows = listOfNotNull(
-                info?.publisher?.let { "Editorial" to it },
-                info?.year?.let { "Año" to it },
+                (info?.publisher ?: online?.publisher)?.let { "Editorial" to it },
+                (info?.year ?: online?.year?.toString())?.let { "Año" to it },
                 info?.volume?.let { "Volumen" to it },
                 info?.inker?.let { "Entintado" to it },
                 info?.colorist?.let { "Color" to it },
-                info?.genre?.let { "Género" to it },
+                (info?.genre ?: online?.genres)?.let { "Género" to it },
                 info?.language?.let { "Idioma" to it },
                 ("Páginas" to comic.totalPages.toString()).takeIf { comic.totalPages > 0 && comic.format != ComicFormat.EPUB },
                 ("Tamaño" to formatSize(details.fileSizeBytes)).takeIf { details.fileSizeBytes > 0 },
@@ -163,13 +175,34 @@ fun ComicDetailsSheet(
             }
             if (details.isLoading) {
                 LinearProgressIndicator(Modifier.fillMaxWidth().padding(top = 8.dp))
-            } else if (info == null && (comic.format == ComicFormat.CBZ || comic.format == ComicFormat.CBR)) {
-                Text(
-                    "Este archivo no incluye ComicInfo.xml.",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.padding(top = 8.dp)
-                )
+            } else {
+                val note = when {
+                    online != null -> "Datos de ${online.source.label}" +
+                        if (online.status == LookupStatus.MATCHED) " (coincidencia automática)" else ""
+                    details.online?.status == LookupStatus.NEEDS_REVIEW -> "Hay posibles coincidencias en ${details.online.source.label}: elige la correcta."
+                    details.online?.status == LookupStatus.NOT_FOUND -> "No se encontraron datos en ${details.online.source.label}."
+                    info == null && (comic.format == ComicFormat.CBZ || comic.format == ComicFormat.CBR) -> "Este archivo no incluye ComicInfo.xml."
+                    else -> null
+                }
+                note?.let {
+                    Text(
+                        it,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(top = 8.dp)
+                    )
+                }
+                if (online?.siteUrl != null) {
+                    val uriHandler = LocalUriHandler.current
+                    TextButton(onClick = { uriHandler.openUri(online.siteUrl) }, contentPadding = PaddingValues(0.dp)) {
+                        Text("Ver en ${online.source.label}")
+                    }
+                }
+                OutlinedButton(onClick = onSearchData, modifier = Modifier.padding(top = 8.dp)) {
+                    Icon(Icons.Default.Search, contentDescription = null)
+                    Spacer(Modifier.width(6.dp))
+                    Text(if (online != null) "Cambiar datos" else "Buscar datos")
+                }
             }
         }
     }

@@ -13,6 +13,9 @@ import com.comicreader.app.core.readingmode.ComicInfo
 import com.comicreader.app.core.readingmode.ReadingLayout
 import com.comicreader.app.core.readingmode.ReadingLayoutDetector
 import com.comicreader.app.data.models.*
+import com.comicreader.app.data.metadata.MetadataRepository
+import com.comicreader.app.data.metadata.MetadataSyncer
+import com.comicreader.app.data.metadata.OnlineMetadata
 import com.comicreader.app.data.preferences.LibraryLayout
 import com.comicreader.app.data.preferences.LibraryPreferences
 import com.comicreader.app.data.repository.ComicRepository
@@ -35,7 +38,9 @@ class ComicReaderViewModel @Inject constructor(
     private val pageCache: PageCache,
     private val panelDetector: PanelDetectionEngine,
     private val epubOpener: EpubOpener,
-    private val libraryPreferences: LibraryPreferences
+    private val libraryPreferences: LibraryPreferences,
+    private val metadataRepository: MetadataRepository,
+    private val metadataSyncer: MetadataSyncer
 ) : ViewModel() {
     
     private val sortOrder = MutableStateFlow(SortOrder.LAST_READ)
@@ -82,6 +87,8 @@ class ComicReaderViewModel @Inject constructor(
     init {
         // Portadas guardadas antes de que existiera el color por portada
         viewModelScope.launch { repository.backfillCoverColors() }
+        // Cómics que aún no se han buscado en Metron/AniList
+        metadataSyncer.syncPending()
         
         // Guarda el progreso de lectura (página y panel) mientras se lee
         viewModelScope.launch {
@@ -113,7 +120,10 @@ class ComicReaderViewModel @Inject constructor(
     fun importAndOpen(uri: Uri) {
         viewModelScope.launch {
             repository.importFromUri(uri)
-                .onSuccess { comic -> openComic(comic) }
+                .onSuccess { comic ->
+                    metadataSyncer.enqueue(comic.id)
+                    openComic(comic)
+                }
                 .onFailure { _uiEvents.emit(UiEvent.ShowError(it.message ?: "No se pudo importar")) }
         }
     }
@@ -127,8 +137,17 @@ class ComicReaderViewModel @Inject constructor(
      * Abre la ficha de un cómic: datos de la biblioteca al instante y, en
      * segundo plano, ComicInfo.xml y el tamaño del archivo.
      */
+    private var detailsJob: Job? = null
+    
     fun showDetails(comic: Comic) {
         _details.value = ComicDetails(comic = comic, isLoading = true)
+        detailsJob?.cancel()
+        // Datos en línea (Metron/AniList): se actualizan solos si el usuario elige otra coincidencia
+        detailsJob = viewModelScope.launch {
+            metadataRepository.observe(comic.id).collect { online ->
+                _details.update { d -> if (d?.comic?.id == comic.id) d.copy(online = online) else d }
+            }
+        }
         viewModelScope.launch {
             val info = ComicInfoReader.read(File(comic.filePath), comic.format)?.let { ComicInfo.parse(it) }
             val size = runCatching { repository.fileSize(comic) }.getOrDefault(0L)
@@ -139,6 +158,7 @@ class ComicReaderViewModel @Inject constructor(
     }
     
     fun hideDetails() {
+        detailsJob?.cancel()
         _details.value = null
     }
     
@@ -463,7 +483,8 @@ data class ComicDetails(
     val comic: Comic,
     val info: ComicInfo? = null,
     val fileSizeBytes: Long = 0,
-    val isLoading: Boolean = false
+    val isLoading: Boolean = false,
+    val online: OnlineMetadata? = null
 )
 
 /**

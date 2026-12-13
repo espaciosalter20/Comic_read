@@ -49,6 +49,7 @@ Este documento recoge el diseño original de la aplicación (definido en el proy
 | Inyección de dependencias | Hilt | Hecho (`di/AppModule`) |
 | Biblioteca | Cuadrícula 2:3, lista y mosaico opcional | Hecho: cuadrícula uniforme 2:3 por defecto, lista, mosaico solo si hay PDF/EPUB, y colores Material You por portada |
 | Ficha de metadatos (capa 2) | Bottom sheet | Hecho: ComicInfo.xml (serie, autores, sinopsis...) y datos del archivo, con los colores de la portada |
+| Metadatos en línea | Rellenar lo que falta | Hecho: si el archivo no trae ComicInfo.xml se busca en segundo plano en Metron (cómic, cuenta gratuita, credenciales cifradas con Keystore) o AniList (manga y webtoon, sin cuenta), con caché en Room, límites de peticiones y botón «Buscar datos» para elegir la coincidencia |
 | OPDS | Komga, Kavita, Ubooquity | Pendiente |
 | Funciones diferenciadoras 1 a 7 | | Pendientes |
 

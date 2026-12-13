@@ -23,11 +23,14 @@ object AppModule {
     @Singleton
     fun provideDatabase(@ApplicationContext context: Context): AppDatabase =
         Room.databaseBuilder(context, AppDatabase::class.java, AppDatabase.NAME)
-            .addMigrations(AppDatabase.MIGRATION_1_2, AppDatabase.MIGRATION_2_3, AppDatabase.MIGRATION_3_4)
+            .addMigrations(AppDatabase.MIGRATION_1_2, AppDatabase.MIGRATION_2_3, AppDatabase.MIGRATION_3_4, AppDatabase.MIGRATION_4_5)
             .build()
 
     @Provides
     fun provideComicDao(db: AppDatabase): ComicDao = db.comicDao()
+
+    @Provides
+    fun provideOnlineMetadataDao(db: AppDatabase) = db.onlineMetadataDao()
 
     @Provides
     @Singleton

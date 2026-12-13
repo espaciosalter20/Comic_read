@@ -33,15 +33,20 @@ import com.comicreader.app.data.models.ComicFormat
 import com.comicreader.app.data.preferences.LibraryLayout
 import com.comicreader.app.ui.theme.CoverTheme
 import com.comicreader.app.ui.viewmodels.ComicReaderViewModel
+import com.comicreader.app.ui.viewmodels.MetadataViewModel
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun LibraryScreen(
     viewModel: ComicReaderViewModel,
-    onNavigateToReader: () -> Unit
+    metadataViewModel: MetadataViewModel,
+    onNavigateToReader: () -> Unit,
+    onOpenSettings: () -> Unit
 ) {
     val libraryState by viewModel.libraryState.collectAsState()
     val details by viewModel.details.collectAsState()
+    val search by metadataViewModel.search.collectAsState()
+    val metronUser by metadataViewModel.metronUser.collectAsState()
     
     details?.let { d ->
         // Capa 2: la ficha se abre sobre la biblioteca, con los colores de la portada
@@ -54,9 +59,22 @@ fun LibraryScreen(
                     viewModel.openComic(d.comic)
                 },
                 onToggleFavorite = { viewModel.toggleFavorite(d.comic) },
-                onDelete = { viewModel.deleteComic(d.comic) }
+                onDelete = { viewModel.deleteComic(d.comic) },
+                onSearchData = { metadataViewModel.openSearch(d.comic) }
             )
         }
+    }
+
+    search?.let { s ->
+        MetadataSearchDialog(
+            state = s,
+            metronConnected = metronUser != null,
+            onSourceChange = metadataViewModel::setSource,
+            onQueryChange = metadataViewModel::setQuery,
+            onSearch = metadataViewModel::runSearch,
+            onChoose = metadataViewModel::choose,
+            onDismiss = metadataViewModel::closeSearch
+        )
     }
     
     // Selector de archivos
@@ -96,6 +114,9 @@ fun LibraryScreen(
                     )
                     IconButton(onClick = { viewModel.clearCache() }) {
                         Icon(Icons.Default.Delete, contentDescription = "Limpiar caché")
+                    }
+                    IconButton(onClick = onOpenSettings) {
+                        Icon(Icons.Default.Settings, contentDescription = "Ajustes")
                     }
                 }
             )
