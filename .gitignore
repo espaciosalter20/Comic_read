@@ -12,3 +12,6 @@
 *.aab
 *.keystore
 *.jks
+
+# Clave de depuración compartida para los APK de prueba (no es secreta)
+!app/debug-prueba.keystore
