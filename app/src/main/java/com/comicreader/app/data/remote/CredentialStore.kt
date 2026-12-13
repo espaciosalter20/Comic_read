@@ -32,6 +32,18 @@ class CredentialStore @Inject constructor(
     private val _metron = MutableStateFlow(load())
     val metron: StateFlow<MetronCredentials?> = _metron.asStateFlow()
 
+    private val _googleBooksKey = MutableStateFlow(runCatching { prefs.getString(KEY_GOOGLE, null)?.let(::decrypt) }.getOrNull())
+    /** Clave opcional de Google Books: sin ella se usa la cuota anónima. */
+    val googleBooksKey: StateFlow<String?> = _googleBooksKey.asStateFlow()
+
+    fun saveGoogleBooksKey(key: String?) {
+        val clean = key?.trim()?.takeIf { it.isNotEmpty() }
+        prefs.edit().apply {
+            if (clean == null) remove(KEY_GOOGLE) else putString(KEY_GOOGLE, encrypt(clean))
+        }.apply()
+        _googleBooksKey.value = clean
+    }
+
     fun saveMetron(credentials: MetronCredentials) {
         prefs.edit()
             .putString(KEY_USER, encrypt(credentials.username))
@@ -84,6 +96,7 @@ class CredentialStore @Inject constructor(
         const val PREFS = "secure_credentials"
         const val KEY_USER = "metron_user"
         const val KEY_PASS = "metron_pass"
+        const val KEY_GOOGLE = "google_books_key"
         const val KEYSTORE = "AndroidKeyStore"
         const val ALIAS = "comicverse_credentials"
         const val TRANSFORMATION = "AES/GCM/NoPadding"

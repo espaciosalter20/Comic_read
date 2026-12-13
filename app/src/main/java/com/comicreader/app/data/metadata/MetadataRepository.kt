@@ -1,6 +1,9 @@
 package com.comicreader.app.data.metadata
 
+import com.comicreader.app.core.extractors.BookMetadataReader
 import com.comicreader.app.core.extractors.ComicInfoReader
+import com.comicreader.app.core.metadata.BookMetadata
+import com.comicreader.app.core.metadata.Isbn
 import com.comicreader.app.core.metadata.FilenameParser
 import com.comicreader.app.core.metadata.MatchScorer
 import com.comicreader.app.core.metadata.ParsedName
@@ -12,7 +15,11 @@ import com.comicreader.app.data.remote.AniListApi
 import com.comicreader.app.data.remote.AniListMedia
 import com.comicreader.app.data.remote.AniListQueries
 import com.comicreader.app.data.remote.CredentialStore
+import com.comicreader.app.data.remote.GoogleBooksApi
+import com.comicreader.app.data.remote.GoogleVolumeInfo
 import com.comicreader.app.data.remote.GraphQlRequest
+import com.comicreader.app.data.remote.OpenLibraryApi
+import com.comicreader.app.data.remote.OpenLibrarySearch
 import com.comicreader.app.data.remote.MetronApi
 import com.comicreader.app.data.remote.MetronCredentials
 import com.comicreader.app.data.remote.MetronIssueSummary
@@ -27,6 +34,7 @@ sealed class MetadataError(message: String) : Exception(message) {
     object NoCredentials : MetadataError("Conecta tu cuenta de Metron en Ajustes para buscar cómics")
     object BadCredentials : MetadataError("Metron rechazó el usuario o la contraseña")
     class Http(code: Int) : MetadataError("El servicio respondió con un error ($code)")
+    object GoogleQuota : MetadataError("Google Books agotó la cuota gratuita de hoy. Puedes añadir tu propia clave en Ajustes")
 }
 
 /**
@@ -38,7 +46,9 @@ class MetadataRepository @Inject constructor(
     private val metron: MetronApi,
     private val aniList: AniListApi,
     private val credentials: CredentialStore,
-    private val dao: OnlineMetadataDao
+    private val dao: OnlineMetadataDao,
+    private val openLibrary: OpenLibraryApi,
+    private val googleBooks: GoogleBooksApi
 ) {
     fun observe(comicId: Long): Flow<OnlineMetadata?> = dao.observe(comicId)
 
@@ -56,14 +66,27 @@ class MetadataRepository @Inject constructor(
             comic.readingDirection == ReadingDirection.RIGHT_TO_LEFT ||
             info?.isManga == true || info?.isWebtoon == true ||
             MANGA_HINTS.containsMatchIn(File(comic.filePath).name)
-        return if (mangaLike) MetadataSource.ANILIST else MetadataSource.METRON
+        return when {
+            mangaLike -> MetadataSource.ANILIST
+            BookMetadataReader.handles(comic.format) -> MetadataSource.OPEN_LIBRARY
+            else -> MetadataSource.METRON
+        }
     }
+
+    /** Texto con el que abrir «Buscar datos» para un libro. */
+    fun bookQuery(book: BookMetadata): String =
+        book.isbn?.let { "isbn:$it" }
+            ?: listOfNotNull(book.title, book.authors.firstOrNull()).joinToString(" ")
 
     suspend fun search(source: MetadataSource, parsed: ParsedName, query: String): List<MetadataCandidate> =
         withContext(Dispatchers.IO) {
             when (source) {
                 MetadataSource.METRON -> searchMetron(parsed, query)
                 MetadataSource.ANILIST -> searchAniList(parsed, query)
+                MetadataSource.OPEN_LIBRARY, MetadataSource.GOOGLE_BOOKS -> {
+                    val isbn = Isbn.fromQuery(query)
+                    searchBooks(source, BookMetadata(isbn = isbn, title = query.takeIf { isbn == null }), freeText = true)
+                }
             }.sortedByDescending { it.score }
         }
 
@@ -71,8 +94,10 @@ class MetadataRepository @Inject constructor(
     suspend fun apply(comicId: Long, candidate: MetadataCandidate, status: LookupStatus): OnlineMetadata =
         withContext(Dispatchers.IO) {
             val metadata = when (candidate.source) {
-                MetadataSource.METRON -> metronDetail(comicId, candidate.remoteId, status)
-                MetadataSource.ANILIST -> aniListDetail(comicId, candidate.remoteId, status)
+                MetadataSource.METRON -> metronDetail(comicId, candidate.remoteId.toLong(), status)
+                MetadataSource.ANILIST -> aniListDetail(comicId, candidate.remoteId.toLong(), status)
+                MetadataSource.OPEN_LIBRARY -> openLibraryDetail(comicId, candidate, status)
+                MetadataSource.GOOGLE_BOOKS -> googleDetail(comicId, candidate, status)
             }
             dao.upsert(metadata)
             metadata
@@ -90,6 +115,7 @@ class MetadataRepository @Inject constructor(
     suspend fun autoLookup(comic: Comic): Boolean {
         val existing = dao.get(comic.id)
         if (existing?.status == LookupStatus.CONFIRMED || existing?.status == LookupStatus.MATCHED) return false
+        if (sourceFor(comic, null) == MetadataSource.OPEN_LIBRARY) return autoLookupBook(comic)
 
         val info = ComicInfoReader.read(File(comic.filePath), comic.format)?.let { ComicInfo.parse(it) }
         if (info?.series != null || info?.title != null) return false
@@ -108,6 +134,37 @@ class MetadataRepository @Inject constructor(
             best != null && best.score >= MatchScorer.AUTO_ACCEPT -> apply(comic.id, best, LookupStatus.MATCHED)
             best != null -> dao.upsert(OnlineMetadata(comic.id, source, LookupStatus.NEEDS_REVIEW))
             else -> dao.upsert(OnlineMetadata(comic.id, source, LookupStatus.NOT_FOUND))
+        }
+        return true
+    }
+
+    /**
+     * Libros (EPUB/PDF): metadatos incrustados o del nombre, luego Open Library
+     * y, si allí no hay una coincidencia clara, Google Books. Se busca aunque el
+     * archivo traiga datos, para completar sinopsis, portada o ISBN.
+     */
+    private suspend fun autoLookupBook(comic: Comic): Boolean {
+        val book = BookMetadataReader.read(File(comic.filePath), comic.format) ?: return false
+        if (book.isEmpty) return false
+        var best: MetadataCandidate? = null
+        var anyAnswered = false
+        for (source in listOf(MetadataSource.OPEN_LIBRARY, MetadataSource.GOOGLE_BOOKS)) {
+            val results = try {
+                withContext(Dispatchers.IO) { searchBooks(source, book, freeText = false) }
+            } catch (e: Exception) {
+                continue
+            }
+            anyAnswered = true
+            val top = results.maxByOrNull { it.score }
+            if (top != null && (best == null || top.score > best.score)) best = top
+            if ((best?.score ?: 0.0) >= MatchScorer.AUTO_ACCEPT) break
+        }
+        if (!anyAnswered) return false // sin conexión: se reintenta en el próximo arranque
+        val chosen = best
+        when {
+            chosen != null && chosen.score >= MatchScorer.AUTO_ACCEPT -> apply(comic.id, chosen, LookupStatus.MATCHED)
+            chosen != null -> dao.upsert(OnlineMetadata(comic.id, chosen.source, LookupStatus.NEEDS_REVIEW))
+            else -> dao.upsert(OnlineMetadata(comic.id, MetadataSource.OPEN_LIBRARY, LookupStatus.NOT_FOUND))
         }
         return true
     }
@@ -144,7 +201,7 @@ class MetadataRepository @Inject constructor(
         val year = coverDate?.take(4)?.toIntOrNull() ?: series?.yearBegan
         return MetadataCandidate(
             source = MetadataSource.METRON,
-            remoteId = id,
+            remoteId = id.toString(),
             title = issueName ?: listOfNotNull(seriesName, number?.let { "#$it" }).joinToString(" "),
             subtitle = listOfNotNull(series?.yearBegan?.let { "Serie de $it" }, coverDate).joinToString(" · ").ifEmpty { null },
             number = number,
@@ -190,7 +247,7 @@ class MetadataRepository @Inject constructor(
             val titles = listOfNotNull(m.title?.english, m.title?.romaji, m.title?.native) + m.synonyms.orEmpty()
             MetadataCandidate(
                 source = MetadataSource.ANILIST,
-                remoteId = m.id,
+                remoteId = m.id.toString(),
                 title = m.displayTitle(),
                 subtitle = listOfNotNull(
                     m.title?.romaji?.takeIf { it != m.displayTitle() },
@@ -227,6 +284,176 @@ class MetadataRepository @Inject constructor(
             siteUrl = m.siteUrl
         )
     }
+
+    // --- Libros: Open Library y Google Books ----------------------------
+
+    /**
+     * Por ISBN si lo hay (coincidencia exacta); si no, por título y autor. Con
+     * [freeText] el título es lo que escribió el usuario y va tal cual.
+     */
+    private suspend fun searchBooks(source: MetadataSource, book: BookMetadata, freeText: Boolean): List<MetadataCandidate> {
+        book.isbn?.let { isbn ->
+            val byIsbn = when (source) {
+                MetadataSource.GOOGLE_BOOKS -> googleSearch("isbn:$isbn", book, isbn)
+                else -> openLibrarySearch(book, isbn) { openLibrary.search(q = "isbn:$isbn") }
+            }
+            if (byIsbn.isNotEmpty() || book.title == null) return byIsbn
+        }
+        val title = book.title ?: return emptyList()
+        val author = book.authors.firstOrNull()
+        return when (source) {
+            MetadataSource.GOOGLE_BOOKS -> googleSearch(
+                if (freeText || author == null) title else "intitle:$title inauthor:$author", book, null
+            )
+            else -> openLibrarySearch(book, null) {
+                if (freeText || author == null) openLibrary.search(q = title)
+                else openLibrary.search(title = title, author = author)
+            }
+        }
+    }
+
+    /** Parecido de título (y autor, si el archivo lo trae); 1 si llegó por ISBN. */
+    private fun bookScore(book: BookMetadata, title: String, authors: List<String>, byIsbn: Boolean): Double {
+        if (byIsbn) return 1.0
+        val wanted = book.title ?: return 0.0
+        val parsed = ParsedName(series = wanted)
+        val author = authors.firstOrNull()
+        val variants = listOfNotNull(title, author?.let { "$it - $title" }, author?.let { "$title - $it" }, author?.let { "$title $it" })
+        var score = MatchScorer.score(parsed, variants)
+        if (book.authors.isNotEmpty() && authors.isNotEmpty() && !sameAuthor(book.authors, authors)) score *= 0.8
+        return score
+    }
+
+    private fun sameAuthor(a: List<String>, b: List<String>): Boolean {
+        fun surnames(list: List<String>) = list.flatMap { MatchScorer.normalize(it).split(' ') }.filter { it.length > 2 }.toSet()
+        return surnames(a).intersect(surnames(b)).isNotEmpty()
+    }
+
+    private suspend fun openLibrarySearch(
+        book: BookMetadata,
+        isbn: String?,
+        call: suspend () -> retrofit2.Response<OpenLibrarySearch>
+    ): List<MetadataCandidate> {
+        val response = call()
+        if (!response.isSuccessful) throw MetadataError.Http(response.code())
+        return response.body()?.docs.orEmpty().filter { it.key != null && it.title != null }.take(10).map { d ->
+            val authors = d.authorName.orEmpty()
+            val title = listOfNotNull(d.title, d.subtitle).joinToString(": ")
+            MetadataCandidate(
+                source = MetadataSource.OPEN_LIBRARY,
+                remoteId = d.key!!.removePrefix("/works/"),
+                title = title,
+                subtitle = listOfNotNull(authors.take(2).joinToString(", ").ifEmpty { null }, d.publisher?.firstOrNull())
+                    .joinToString(" · ").ifEmpty { null },
+                number = null,
+                year = d.firstPublishYear,
+                coverUrl = d.coverId?.let { "https://covers.openlibrary.org/b/id/$it-M.jpg" },
+                score = bookScore(book, d.title!!, authors, byIsbn = isbn != null),
+                authors = authors.joinToString(", ").ifEmpty { null },
+                publisher = d.publisher?.firstOrNull(),
+                isbn = isbn ?: d.isbn.orEmpty().firstNotNullOfOrNull { Isbn.normalize(it) },
+                pageCount = d.pages,
+                genres = d.subject.orEmpty().take(5).joinToString(", ").ifEmpty { null },
+                language = d.language?.firstOrNull()
+            )
+        }
+    }
+
+    private suspend fun openLibraryDetail(comicId: Long, c: MetadataCandidate, status: LookupStatus): OnlineMetadata {
+        // La sinopsis está en la obra; si falla se guarda lo que ya había en el resultado
+        val work = runCatching { openLibrary.work(c.remoteId).body() }.getOrNull()
+        val description = work?.description?.let { d ->
+            when {
+                d.isJsonPrimitive -> d.asString
+                d.isJsonObject -> d.asJsonObject.get("value")?.takeIf { it.isJsonPrimitive }?.asString
+                else -> null
+            }
+        }?.let(::stripMarkdown)
+        return c.toBookMetadata(comicId, status, summary = description ?: c.summary,
+            siteUrl = "https://openlibrary.org/works/${c.remoteId}")
+    }
+
+    private suspend fun googleSearch(q: String, book: BookMetadata, isbn: String?): List<MetadataCandidate> {
+        val response = googleBooks.search(q)
+        if (response.code() == 429) throw MetadataError.GoogleQuota
+        if (!response.isSuccessful) throw MetadataError.Http(response.code())
+        return response.body()?.items.orEmpty().mapNotNull { v ->
+            val id = v.id ?: return@mapNotNull null
+            val info = v.volumeInfo ?: return@mapNotNull null
+            val title = info.title ?: return@mapNotNull null
+            val authors = info.authors.orEmpty()
+            val volumeIsbn = info.isbn()
+            MetadataCandidate(
+                source = MetadataSource.GOOGLE_BOOKS,
+                remoteId = id,
+                title = listOfNotNull(title, info.subtitle).joinToString(": "),
+                subtitle = listOfNotNull(authors.take(2).joinToString(", ").ifEmpty { null }, info.publisher)
+                    .joinToString(" · ").ifEmpty { null },
+                number = null,
+                year = BookMetadata.yearOf(info.publishedDate),
+                coverUrl = info.cover(),
+                score = bookScore(book, title, authors, byIsbn = isbn != null && volumeIsbn == isbn),
+                authors = authors.joinToString(", ").ifEmpty { null },
+                publisher = info.publisher,
+                isbn = volumeIsbn,
+                pageCount = info.pageCount,
+                summary = info.description?.let(::stripHtml),
+                genres = info.categories?.joinToString(", ")?.ifEmpty { null },
+                language = info.language
+            )
+        }
+    }
+
+    private suspend fun googleDetail(comicId: Long, c: MetadataCandidate, status: LookupStatus): OnlineMetadata {
+        val response = runCatching { googleBooks.volume(c.remoteId) }.getOrNull()
+        val info = response?.body()?.volumeInfo
+        return c.toBookMetadata(
+            comicId, status,
+            summary = info?.description?.let(::stripHtml) ?: c.summary,
+            siteUrl = info?.canonicalVolumeLink ?: info?.infoLink,
+            coverUrl = info?.cover() ?: c.coverUrl
+        )
+    }
+
+    private fun GoogleVolumeInfo.isbn(): String? {
+        val ids = industryIdentifiers.orEmpty()
+        return (ids.filter { it.type == "ISBN_13" } + ids.filter { it.type == "ISBN_10" })
+            .firstNotNullOfOrNull { it.identifier?.let(Isbn::normalize) }
+    }
+
+    private fun GoogleVolumeInfo.cover(): String? =
+        (imageLinks?.thumbnail ?: imageLinks?.smallThumbnail)?.replace("http://", "https://")
+
+    private fun MetadataCandidate.toBookMetadata(
+        comicId: Long,
+        status: LookupStatus,
+        summary: String?,
+        siteUrl: String?,
+        coverUrl: String? = this.coverUrl
+    ) = OnlineMetadata(
+        comicId = comicId,
+        source = source,
+        status = status,
+        remoteKey = remoteId,
+        title = title,
+        year = year,
+        writers = authors,
+        publisher = publisher,
+        summary = summary,
+        genres = genres,
+        coverUrl = coverUrl,
+        siteUrl = siteUrl,
+        pageCount = pageCount,
+        isbn = isbn,
+        language = language
+    )
+
+    /** Las sinopsis de Open Library traen a veces enlaces en Markdown. */
+    private fun stripMarkdown(s: String) = s
+        .replace(Regex("""\[([^\]]+)]\([^)]+\)"""), "$1")
+        .replace(Regex("""(?m)^-{3,}.*"""), "")
+        .replace("\r\n", "\n")
+        .trim()
 
     private fun AniListMedia.displayTitle() = title?.english ?: title?.romaji ?: title?.native ?: "#$id"
 

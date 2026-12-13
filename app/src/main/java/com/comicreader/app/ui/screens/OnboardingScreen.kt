@@ -42,7 +42,7 @@ fun OnboardingScreen(viewModel: MetadataViewModel, onDone: () -> Unit) {
             )
             Spacer(Modifier.height(8.dp))
             Text(
-                "Manga y webtoon: AniList, sin cuenta.\nCómic occidental: Metron, con una cuenta gratuita.",
+                "Manga y webtoon: AniList, sin cuenta.\nLibros EPUB y PDF: Open Library y Google Books, sin cuenta.\nCómic occidental: Metron, con una cuenta gratuita.",
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )

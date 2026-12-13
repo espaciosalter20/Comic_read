@@ -48,5 +48,11 @@ class RateLimiter(
 
         /** AniList: 90 por minuto en condiciones normales, 30 mientras la API está degradada. */
         fun aniList() = RateLimiter(maxRequests = 25, windowMillis = 60_000)
+
+        /** Open Library: 1 por segundo para apps que no envían un correo de contacto. */
+        fun openLibrary() = RateLimiter(maxRequests = 1, windowMillis = 1_100)
+
+        /** Google Books: sin límite por segundo publicado; se va con calma igualmente. */
+        fun googleBooks() = RateLimiter(maxRequests = 1, windowMillis = 1_000)
     }
 }

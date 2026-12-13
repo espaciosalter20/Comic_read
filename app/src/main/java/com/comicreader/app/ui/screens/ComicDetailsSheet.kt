@@ -161,8 +161,10 @@ fun ComicDetailsSheet(
                 info?.inker?.let { "Entintado" to it },
                 info?.colorist?.let { "Color" to it },
                 (info?.genre ?: online?.genres)?.let { "Género" to it },
-                info?.language?.let { "Idioma" to it },
-                ("Páginas" to comic.totalPages.toString()).takeIf { comic.totalPages > 0 && comic.format != ComicFormat.EPUB },
+                (info?.language ?: online?.language)?.let { "Idioma" to it },
+                (details.isbn ?: online?.isbn)?.let { "ISBN" to it },
+                ("Páginas" to comic.totalPages.toString()).takeIf { comic.totalPages > 0 && comic.format != ComicFormat.EPUB }
+                    ?: online?.pageCount?.let { "Páginas" to it.toString() },
                 ("Tamaño" to formatSize(details.fileSizeBytes)).takeIf { details.fileSizeBytes > 0 },
                 "Añadido" to dateFormat.format(Date(comic.addedTimestamp)),
                 ("Última lectura" to dateFormat.format(Date(comic.lastReadTimestamp))).takeIf { comic.lastReadTimestamp > 0 }

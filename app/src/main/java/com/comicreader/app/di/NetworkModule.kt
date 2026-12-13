@@ -3,6 +3,8 @@ package com.comicreader.app.di
 import com.comicreader.app.core.metadata.RateLimiter
 import com.comicreader.app.data.remote.AniListApi
 import com.comicreader.app.data.remote.CredentialStore
+import com.comicreader.app.data.remote.GoogleBooksApi
+import com.comicreader.app.data.remote.OpenLibraryApi
 import com.comicreader.app.data.remote.MetronApi
 import dagger.Module
 import dagger.Provides
@@ -52,6 +54,47 @@ object NetworkModule {
             .create(MetronApi::class.java)
     }
 
+    @Provides @Singleton @Named("openlibrary")
+    fun provideOpenLibraryLimiter(): RateLimiter = RateLimiter.openLibrary()
+
+    @Provides @Singleton @Named("googlebooks")
+    fun provideGoogleBooksLimiter(): RateLimiter = RateLimiter.googleBooks()
+
+    @Provides @Singleton
+    fun provideOpenLibraryApi(@Named("openlibrary") limiter: RateLimiter): OpenLibraryApi {
+        val headers = Interceptor { chain ->
+            chain.proceed(chain.request().newBuilder().header("User-Agent", USER_AGENT).build())
+        }
+        return Retrofit.Builder()
+            .baseUrl("https://openlibrary.org/")
+            .client(client(headers, limiter))
+            .addConverterFactory(GsonConverterFactory.create())
+            .build()
+            .create(OpenLibraryApi::class.java)
+    }
+
+    @Provides @Singleton
+    fun provideGoogleBooksApi(
+        credentials: CredentialStore,
+        @Named("googlebooks") limiter: RateLimiter
+    ): GoogleBooksApi {
+        val headers = Interceptor { chain ->
+            val key = credentials.googleBooksKey.value
+            chain.proceed(
+                chain.request().newBuilder()
+                    .header("User-Agent", USER_AGENT)
+                    .apply { if (key != null) header("X-goog-api-key", key) }
+                    .build()
+            )
+        }
+        return Retrofit.Builder()
+            .baseUrl("https://www.googleapis.com/books/v1/")
+            .client(client(headers, limiter))
+            .addConverterFactory(GsonConverterFactory.create())
+            .build()
+            .create(GoogleBooksApi::class.java)
+    }
+
     @Provides @Singleton
     fun provideAniListApi(@Named("anilist") limiter: RateLimiter): AniListApi {
         val headers = Interceptor { chain ->
@@ -72,19 +115,22 @@ object NetworkModule {
 
     /**
      * Cliente con límite de peticiones: cada llamada espera turno, y un 429
-     * pausa al servicio el tiempo que diga Retry-After (o un minuto) y se
-     * reintenta una vez.
+     * pausa al servicio el tiempo que diga Retry-After (o un minuto); si la
+     * espera es corta se reintenta una vez.
      */
     private fun client(headers: Interceptor, limiter: RateLimiter): OkHttpClient {
         val rateLimit = Interceptor { chain ->
             runBlocking { limiter.acquire() }
             var response: Response = chain.proceed(chain.request())
             if (response.code == 429) {
-                val waitSeconds = response.header("Retry-After")?.toLongOrNull() ?: 60L
-                response.close()
-                limiter.pauseFor(waitSeconds * 1000)
-                runBlocking { limiter.acquire() }
-                response = chain.proceed(chain.request())
+                // Sin Retry-After suele ser una cuota diaria agotada: no tiene sentido esperar aquí
+                val retryAfter = response.header("Retry-After")?.toLongOrNull()
+                limiter.pauseFor((retryAfter ?: 60L) * 1000)
+                if (retryAfter != null && retryAfter <= 90) {
+                    response.close()
+                    runBlocking { limiter.acquire() }
+                    response = chain.proceed(chain.request())
+                }
             }
             response
         }

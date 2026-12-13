@@ -9,6 +9,7 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import com.comicreader.app.ui.viewmodels.MetadataViewModel
 
@@ -18,6 +19,7 @@ fun SettingsScreen(viewModel: MetadataViewModel, onBack: () -> Unit) {
     val user by viewModel.metronUser.collectAsState()
     val connect by viewModel.connect.collectAsState()
     val auto by viewModel.autoMetadata.collectAsState()
+    val googleKey by viewModel.googleBooksKey.collectAsState()
 
     DisposableEffect(Unit) { onDispose { viewModel.resetConnectState() } }
 
@@ -69,6 +71,40 @@ fun SettingsScreen(viewModel: MetadataViewModel, onBack: () -> Unit) {
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
+            Spacer(Modifier.height(24.dp))
+            Text("Libros (EPUB y PDF)", style = MaterialTheme.typography.titleSmall)
+            Text(
+                "Se usan los datos del propio archivo y se completan con Open Library, sin cuenta. Google Books es el respaldo: funciona sin clave, pero con una clave gratuita de Google Cloud la cuota diaria es solo tuya.",
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+            Spacer(Modifier.height(8.dp))
+            GoogleBooksKeyField(
+                saved = googleKey,
+                onSave = viewModel::saveGoogleBooksKey
+            )
         }
     }
+}
+
+@Composable
+private fun GoogleBooksKeyField(saved: String?, onSave: (String?) -> Unit) {
+    if (saved != null) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text("Clave de Google Books guardada", style = MaterialTheme.typography.bodyLarge, modifier = Modifier.weight(1f))
+            OutlinedButton(onClick = { onSave(null) }) { Text("Quitar") }
+        }
+        return
+    }
+    var key by remember { mutableStateOf("") }
+    OutlinedTextField(
+        value = key,
+        onValueChange = { key = it },
+        label = { Text("Clave de API de Google Books (opcional)") },
+        singleLine = true,
+        visualTransformation = PasswordVisualTransformation(),
+        modifier = Modifier.fillMaxWidth()
+    )
+    Spacer(Modifier.height(8.dp))
+    Button(onClick = { onSave(key) }, enabled = key.isNotBlank()) { Text("Guardar clave") }
 }

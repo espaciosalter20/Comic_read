@@ -42,12 +42,21 @@ fun MetadataSearchDialog(
         title = { Text("Buscar datos") },
         text = {
             Column(Modifier.fillMaxWidth().heightIn(min = 200.dp, max = 520.dp)) {
-                TabRow(selectedTabIndex = state.source.ordinal) {
+                ScrollableTabRow(selectedTabIndex = state.source.ordinal, edgePadding = 0.dp) {
                     MetadataSource.entries.forEach { source ->
                         Tab(
                             selected = state.source == source,
                             onClick = { if (state.source != source) onSourceChange(source) },
-                            text = { Text(if (source == MetadataSource.METRON) "Cómic (Metron)" else "Manga (AniList)") }
+                            text = {
+                                Text(
+                                    when (source) {
+                                        MetadataSource.METRON -> "Cómic (Metron)"
+                                        MetadataSource.ANILIST -> "Manga (AniList)"
+                                        MetadataSource.OPEN_LIBRARY -> "Libro (Open Library)"
+                                        MetadataSource.GOOGLE_BOOKS -> "Google Books"
+                                    }
+                                )
+                            }
                         )
                     }
                 }
@@ -56,7 +65,7 @@ fun MetadataSearchDialog(
                     value = state.query,
                     onValueChange = onQueryChange,
                     singleLine = true,
-                    label = { Text("Serie o título") },
+                    label = { Text(if (state.source.isBook) "Título, autor o ISBN" else "Serie o título") },
                     trailingIcon = {
                         IconButton(onClick = onSearch) { Icon(Icons.Default.Search, contentDescription = "Buscar") }
                     },
