@@ -25,6 +25,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.pointer.positionChanged
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
@@ -33,6 +34,7 @@ import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
 import coil.request.ImageRequest
+import com.comicreader.app.core.reader.PageGestures
 import com.comicreader.app.data.models.*
 import com.comicreader.app.ui.viewmodels.ComicReaderViewModel
 import kotlinx.coroutines.launch
@@ -136,31 +138,42 @@ fun PageModeReader(
         initialPage = state.currentPage,
         pageCount = { state.pages.size }
     )
+    val scope = rememberCoroutineScope()
     
-    LaunchedEffect(pagerState.currentPage) {
-        onPageChange(pagerState.currentPage)
+    // Paginador -> ViewModel, solo cuando la página se asienta (no a mitad del gesto,
+    // que antes provocaba un animateScrollToPage que peleaba con el dedo).
+    LaunchedEffect(pagerState) {
+        snapshotFlow { pagerState.settledPage }.collect { onPageChange(it) }
     }
     
+    // ViewModel -> paginador: saltos externos, como la barra de páginas
     LaunchedEffect(state.currentPage) {
-        if (pagerState.currentPage != state.currentPage) {
-            pagerState.animateScrollToPage(state.currentPage)
+        if (pagerState.settledPage != state.currentPage && !pagerState.isScrollInProgress) {
+            pagerState.scrollToPage(state.currentPage)
         }
     }
     
     HorizontalPager(
         state = pagerState,
-        modifier = Modifier
-            .fillMaxSize()
-            .clickable(
-                interactionSource = remember { MutableInteractionSource() },
-                indication = null
-            ) { onTap() },
+        modifier = Modifier.fillMaxSize(),
+        beyondViewportPageCount = 1,
         reverseLayout = settings.readingDirection == ReadingDirection.RIGHT_TO_LEFT
     ) { pageIndex ->
         val page = state.pages[pageIndex]
         ZoomableImage(
             imagePath = page.imagePath,
-            contentDescription = "Página ${pageIndex + 1}"
+            contentDescription = "Página ${pageIndex + 1}",
+            onTap = { x, width ->
+                when (PageGestures.tapAction(x, width, settings.readingDirection)) {
+                    PageGestures.TapAction.PREVIOUS_PAGE -> scope.launch {
+                        if (pagerState.currentPage > 0) pagerState.animateScrollToPage(pagerState.currentPage - 1)
+                    }
+                    PageGestures.TapAction.NEXT_PAGE -> scope.launch {
+                        if (pagerState.currentPage < state.pages.size - 1) pagerState.animateScrollToPage(pagerState.currentPage + 1)
+                    }
+                    PageGestures.TapAction.TOGGLE_CONTROLS -> onTap()
+                }
+            }
         )
     }
 }
@@ -329,33 +342,61 @@ fun WebtoonModeReader(
     }
 }
 
+/**
+ * Página ampliable. Sin zoom, un dedo no se queda con el arrastre: lo deja pasar
+ * al HorizontalPager para que se pueda cambiar de página. Con pellizco o con la
+ * página ampliada sí lo usa, salvo cuando se empuja contra el borde lateral.
+ */
 @Composable
 fun ZoomableImage(
     imagePath: String,
     contentDescription: String,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    onTap: (x: Float, width: Float) -> Unit = { _, _ -> }
 ) {
     var scale by remember { mutableFloatStateOf(1f) }
     var offset by remember { mutableStateOf(Offset.Zero) }
+    var size by remember { mutableStateOf(IntSize.Zero) }
+    // pointerInput(Unit) no se reinicia: así siempre usa el onTap más reciente
+    val currentOnTap by rememberUpdatedState(onTap)
     
     Box(
         modifier = modifier
             .fillMaxSize()
             .clipToBounds()
+            .onSizeChanged { size = it }
             .pointerInput(Unit) {
-                detectTransformGestures { _, pan, zoom, _ ->
-                    scale = (scale * zoom).coerceIn(0.5f, 5f)
-                    offset = Offset(
-                        x = (offset.x + pan.x).coerceIn(-1000f, 1000f),
-                        y = (offset.y + pan.y).coerceIn(-1000f, 1000f)
-                    )
+                awaitEachGesture {
+                    awaitFirstDown(requireUnconsumed = false)
+                    do {
+                        val event = awaitPointerEvent()
+                        val pressed = event.changes.count { it.pressed }
+                        if (PageGestures.imageHandlesGesture(pressed, scale)) {
+                            val zoom = event.calculateZoom()
+                            val pan = event.calculatePan()
+                            val width = size.width.toFloat()
+                            val height = size.height.toFloat()
+                            val pushingEdge = pressed < 2 &&
+                                abs(pan.x) > abs(pan.y) &&
+                                PageGestures.atHorizontalEdge(offset.x, pan.x, width, scale)
+                            if (!pushingEdge) {
+                                val newScale = PageGestures.clampScale(scale * zoom)
+                                scale = newScale
+                                offset = Offset(
+                                    PageGestures.clampOffset(offset.x + pan.x, width, newScale),
+                                    PageGestures.clampOffset(offset.y + pan.y, height, newScale)
+                                )
+                                event.changes.forEach { if (it.positionChanged()) it.consume() }
+                            }
+                        }
+                    } while (event.changes.any { it.pressed })
                 }
             }
             .pointerInput(Unit) {
                 detectTapGestures(
+                    onTap = { currentOnTap(it.x, size.width.toFloat()) },
                     onDoubleTap = {
-                        // Reset zoom
-                        scale = 1f
+                        scale = PageGestures.doubleTapScale(scale)
                         offset = Offset.Zero
                     }
                 )
