@@ -1,6 +1,6 @@
 name: APK de prueba
 
-# Solo se ejecuta en esta rama: compila main y publica el APK como pre-release.
+# Solo se ejecuta en esta rama: compila BUILD_REF (main o la rama de un PR) y publica el APK como pre-release.
 on:
   push:
     branches: [ claude/apk-prueba ]
@@ -8,13 +8,17 @@ on:
 permissions:
   contents: write
 
+env:
+  # Rama a compilar. Normalmente main; una rama de PR para probar antes de fusionar.
+  BUILD_REF: claude/project-thread-0agk9s
+
 jobs:
   apk:
     runs-on: ubuntu-latest
     steps:
     - uses: actions/checkout@v5
       with:
-        ref: main
+        ref: ${{ env.BUILD_REF }}
     - uses: actions/setup-java@v5
       with:
         java-version: '17'
@@ -27,9 +31,10 @@ jobs:
         GH_TOKEN: ${{ github.token }}
       run: |
         SHA=$(git rev-parse --short HEAD)
+        FULL=$(git rev-parse HEAD)
         TAG="prueba-$SHA"
         cp app/build/outputs/apk/debug/app-debug.apk "ComicVerse-prueba-$SHA.apk"
         gh release create "$TAG" "ComicVerse-prueba-$SHA.apk" \
-          --repo "$GITHUB_REPOSITORY" --target main --prerelease \
+          --repo "$GITHUB_REPOSITORY" --target "$FULL" --prerelease \
           --title "APK de prueba ($SHA)" \
-          --notes "Compilación debug de main ($SHA) para probar en el teléfono. No es una versión final."
+          --notes "Compilación debug de $BUILD_REF ($SHA) para probar en el teléfono. No es una versión final."
