@@ -16,15 +16,19 @@ import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.rememberNavController
 import com.comicreader.app.ui.screens.LibraryScreen
+import com.comicreader.app.ui.screens.OnboardingScreen
+import com.comicreader.app.ui.screens.SettingsScreen
 import com.comicreader.app.ui.screens.ReaderScreen
 import com.comicreader.app.ui.theme.ComicReaderTheme
 import com.comicreader.app.ui.viewmodels.ComicReaderViewModel
+import com.comicreader.app.ui.viewmodels.MetadataViewModel
 import dagger.hilt.android.AndroidEntryPoint
 
 @AndroidEntryPoint
 class MainActivity : ComponentActivity() {
     
     private val viewModel: ComicReaderViewModel by viewModels()
+    private val metadataViewModel: MetadataViewModel by viewModels()
     
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -36,7 +40,7 @@ class MainActivity : ComponentActivity() {
                     modifier = Modifier.fillMaxSize(),
                     color = MaterialTheme.colorScheme.background
                 ) {
-                    ComicReaderApp(viewModel)
+                    ComicReaderApp(viewModel, metadataViewModel)
                 }
             }
         }
@@ -44,9 +48,11 @@ class MainActivity : ComponentActivity() {
 }
 
 @Composable
-fun ComicReaderApp(viewModel: ComicReaderViewModel) {
+fun ComicReaderApp(viewModel: ComicReaderViewModel, metadataViewModel: MetadataViewModel) {
     val navController = rememberNavController()
     val context = LocalContext.current
+    // null mientras se lee la preferencia: no se pinta nada para no parpadear
+    val onboardingDone by metadataViewModel.onboardingDone.collectAsState()
     
     // Observar eventos de UI
     LaunchedEffect(Unit) {
@@ -68,16 +74,39 @@ fun ComicReaderApp(viewModel: ComicReaderViewModel) {
         }
     }
     
+    val done = onboardingDone ?: return
     NavHost(
         navController = navController,
-        startDestination = "library"
+        startDestination = if (done) "library" else "onboarding"
     ) {
+        composable("onboarding") {
+            OnboardingScreen(
+                viewModel = metadataViewModel,
+                onDone = {
+                    navController.navigate("library") {
+                        popUpTo("onboarding") { inclusive = true }
+                    }
+                }
+            )
+        }
+
         composable("library") {
             LibraryScreen(
                 viewModel = viewModel,
+                metadataViewModel = metadataViewModel,
                 onNavigateToReader = {
                     navController.navigate("reader") { launchSingleTop = true }
+                },
+                onOpenSettings = {
+                    navController.navigate("settings") { launchSingleTop = true }
                 }
+            )
+        }
+
+        composable("settings") {
+            SettingsScreen(
+                viewModel = metadataViewModel,
+                onBack = { navController.popBackStack() }
             )
         }
         

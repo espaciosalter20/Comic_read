@@ -2,11 +2,13 @@
 <data-extraction-rules>
     <cloud-backup>
         <include domain="sharedpref" path="." />
+        <exclude domain="sharedpref" path="secure_credentials.xml" />
         <include domain="database" path="." />
         <exclude domain="cache" path="." />
     </cloud-backup>
     <device-transfer>
         <include domain="sharedpref" path="." />
+        <exclude domain="sharedpref" path="secure_credentials.xml" />
         <include domain="database" path="." />
         <exclude domain="cache" path="." />
     </device-transfer>

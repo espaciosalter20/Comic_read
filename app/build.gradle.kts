@@ -102,6 +102,11 @@ dependencies {
     implementation("org.readium.kotlin-toolkit:readium-navigator:3.1.2")
     implementation("androidx.fragment:fragment-ktx:1.8.5")
 
+    // Metadatos en línea (Metron REST y AniList GraphQL)
+    implementation("com.squareup.retrofit2:retrofit:2.11.0")
+    implementation("com.squareup.retrofit2:converter-gson:2.11.0")
+    implementation("com.squareup.okhttp3:okhttp:4.12.0")
+
     // DataStore para preferencias
     implementation("androidx.datastore:datastore-preferences:1.1.1")
     
