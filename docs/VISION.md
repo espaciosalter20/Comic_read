@@ -47,13 +47,13 @@ Este documento recoge el diseño original de la aplicación (definido en el proy
 | Modos de lectura | Detección automática | Hecho: ComicInfo.xml (manga/webtoon) y forma de las páginas; la elección manual se recuerda por cómic |
 | Biblioteca y progreso | Room | Hecho: tabla `comics` con página, panel y posición EPUB |
 | Inyección de dependencias | Hilt | Hecho (`di/AppModule`) |
-| Biblioteca | Cuadrícula 2:3, lista y mosaico opcional | Hecho: cuadrícula uniforme 2:3 por defecto, lista, y mosaico con proporción real solo si hay PDF/EPUB. Colores Material You de las portadas: pendiente |
+| Biblioteca | Cuadrícula 2:3, lista y mosaico opcional | Hecho: cuadrícula uniforme 2:3 por defecto, lista, mosaico solo si hay PDF/EPUB, y colores Material You por portada |
+| Ficha de metadatos (capa 2) | Bottom sheet | Hecho: ComicInfo.xml (serie, autores, sinopsis...) y datos del archivo, con los colores de la portada |
 | OPDS | Komga, Kavita, Ubooquity | Pendiente |
 | Funciones diferenciadoras 1 a 7 | | Pendientes |
 
 ## Orden sugerido
 
-1. Biblioteca masonry con colores dinámicos y bottom sheet de metadatos.
-3. Servidores OPDS.
-4. Color Script Mode, como primera función diferenciadora.
-5. Modelo ML de viñetas conectado a `PanelDetectionEngine` cuando haya datos para entrenarlo.
+1. Servidores OPDS.
+2. Color Script Mode, como primera función diferenciadora (la extracción de paleta de `core/color` ya sirve por página).
+3. Modelo ML de viñetas conectado a `PanelDetectionEngine` cuando haya datos para entrenarlo.

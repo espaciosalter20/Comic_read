@@ -54,10 +54,28 @@ object ReadingLayoutDetector {
 }
 
 /**
- * Lo que interesa de ComicInfo.xml (formato de ComicRack, usado por Komga,
- * Kavita y la mayoría de herramientas de catalogación).
+ * Datos de ComicInfo.xml (formato de ComicRack, usado por Komga, Kavita y la
+ * mayoría de herramientas de catalogación). Se usan para detectar el modo de
+ * lectura y para la ficha de metadatos.
  */
-data class ComicInfo(val manga: String?, val format: String?, val genre: String?, val tags: String?) {
+data class ComicInfo(
+    val manga: String? = null,
+    val format: String? = null,
+    val genre: String? = null,
+    val tags: String? = null,
+    val title: String? = null,
+    val series: String? = null,
+    val number: String? = null,
+    val volume: String? = null,
+    val year: String? = null,
+    val writer: String? = null,
+    val penciller: String? = null,
+    val inker: String? = null,
+    val colorist: String? = null,
+    val publisher: String? = null,
+    val summary: String? = null,
+    val language: String? = null
+) {
 
     val isManga: Boolean
         get() = manga?.trim()?.lowercase() in setOf("yes", "yesandrighttoleft")
@@ -70,11 +88,30 @@ data class ComicInfo(val manga: String?, val format: String?, val genre: String?
             manga = tag(xml, "Manga"),
             format = tag(xml, "Format"),
             genre = tag(xml, "Genre"),
-            tags = tag(xml, "Tags")
+            tags = tag(xml, "Tags"),
+            title = tag(xml, "Title"),
+            series = tag(xml, "Series"),
+            number = tag(xml, "Number"),
+            volume = tag(xml, "Volume"),
+            year = tag(xml, "Year"),
+            writer = tag(xml, "Writer"),
+            penciller = tag(xml, "Penciller"),
+            inker = tag(xml, "Inker"),
+            colorist = tag(xml, "Colorist"),
+            publisher = tag(xml, "Publisher"),
+            summary = tag(xml, "Summary"),
+            language = tag(xml, "LanguageISO")
         )
 
         private fun tag(xml: String, name: String): String? =
             Regex("<$name>\\s*([^<]*?)\\s*</$name>", RegexOption.IGNORE_CASE)
-                .find(xml)?.groupValues?.get(1)?.takeIf { it.isNotEmpty() }
+                .find(xml)?.groupValues?.get(1)
+                ?.takeIf { it.isNotEmpty() }
+                ?.let(::unescape)
+
+        private fun unescape(s: String) = s
+            .replace("&lt;", "<").replace("&gt;", ">")
+            .replace("&quot;", "\"").replace("&apos;", "'")
+            .replace("&amp;", "&")
     }
 }

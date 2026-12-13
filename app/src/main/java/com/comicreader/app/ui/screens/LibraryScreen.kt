@@ -3,7 +3,8 @@ package com.comicreader.app.ui.screens
 import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.foundation.clickable
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.grid.*
@@ -22,6 +23,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
@@ -29,6 +31,7 @@ import coil.request.ImageRequest
 import com.comicreader.app.data.models.Comic
 import com.comicreader.app.data.models.ComicFormat
 import com.comicreader.app.data.preferences.LibraryLayout
+import com.comicreader.app.ui.theme.CoverTheme
 import com.comicreader.app.ui.viewmodels.ComicReaderViewModel
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -38,6 +41,23 @@ fun LibraryScreen(
     onNavigateToReader: () -> Unit
 ) {
     val libraryState by viewModel.libraryState.collectAsState()
+    val details by viewModel.details.collectAsState()
+    
+    details?.let { d ->
+        // Capa 2: la ficha se abre sobre la biblioteca, con los colores de la portada
+        CoverTheme(d.comic.coverSeedColor) {
+            ComicDetailsSheet(
+                details = d,
+                onDismiss = viewModel::hideDetails,
+                onRead = {
+                    viewModel.hideDetails()
+                    viewModel.openComic(d.comic)
+                },
+                onToggleFavorite = { viewModel.toggleFavorite(d.comic) },
+                onDelete = { viewModel.deleteComic(d.comic) }
+            )
+        }
+    }
     
     // Selector de archivos
     val filePickerLauncher = rememberLauncherForActivityResult(
@@ -128,7 +148,9 @@ fun LibraryScreen(
                     modifier = Modifier.padding(paddingValues)
                 ) {
                     items(libraryState.comics, key = { it.id }) { comic ->
-                        ComicCard(comic = comic, onClick = { openComic(comic) })
+                        CoverTheme(comic.coverSeedColor) {
+                            ComicCard(comic = comic, onClick = { openComic(comic) }, onLongClick = { viewModel.showDetails(comic) })
+                        }
                     }
                 }
                 LibraryLayout.LIST -> LazyColumn(
@@ -136,7 +158,9 @@ fun LibraryScreen(
                     modifier = Modifier.padding(paddingValues)
                 ) {
                     listItems(libraryState.comics, key = { it.id }) { comic ->
-                        ComicListItem(comic = comic, onClick = { openComic(comic) })
+                        CoverTheme(comic.coverSeedColor) {
+                            ComicListItem(comic = comic, onClick = { openComic(comic) }, onDetails = { viewModel.showDetails(comic) })
+                        }
                     }
                 }
                 LibraryLayout.MASONRY -> LazyVerticalStaggeredGrid(
@@ -147,7 +171,9 @@ fun LibraryScreen(
                     modifier = Modifier.padding(paddingValues)
                 ) {
                     staggeredItems(libraryState.comics, key = { it.id }) { comic ->
-                        ComicCard(comic = comic, onClick = { openComic(comic) }, naturalAspect = true)
+                        CoverTheme(comic.coverSeedColor) {
+                            ComicCard(comic = comic, onClick = { openComic(comic) }, onLongClick = { viewModel.showDetails(comic) }, naturalAspect = true)
+                        }
                     }
                 }
             }
@@ -257,9 +283,11 @@ fun EmptyLibraryView(
 }
 
 @Composable
+@OptIn(ExperimentalFoundationApi::class)
 fun ComicCard(
     comic: Comic,
     onClick: () -> Unit,
+    onLongClick: () -> Unit = {},
     /** true en el mosaico: la portada conserva su proporción real. */
     naturalAspect: Boolean = false
 ) {
@@ -268,7 +296,7 @@ fun ComicCard(
         modifier = Modifier
             .fillMaxWidth()
             .then(if (showNatural) Modifier else Modifier.aspectRatio(COVER_ASPECT))
-            .clickable(onClick = onClick),
+            .combinedClickable(onClick = onClick, onLongClick = onLongClick),
         shape = RoundedCornerShape(12.dp)
     ) {
         Box {
@@ -305,8 +333,10 @@ fun ComicCard(
             }
             
             // Información en la parte inferior
+            // Franja con el color de la portada (Material You por cómic)
             Surface(
-                color = MaterialTheme.colorScheme.surface.copy(alpha = 0.9f),
+                color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.94f),
+                contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
                 modifier = Modifier
                     .align(Alignment.BottomCenter)
                     .fillMaxWidth()
@@ -328,14 +358,14 @@ fun ComicCard(
                         Text(
                             comic.format.name,
                             style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f)
+                            color = LocalContentColor.current.copy(alpha = 0.7f)
                         )
                         
                         if (comic.currentPage > 0) {
                             Text(
                                 "${comic.currentPage + 1}/${comic.totalPages}",
                                 style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.primary
+                                fontWeight = FontWeight.SemiBold
                             )
                         }
                     }
@@ -373,12 +403,14 @@ fun ComicCard(
 private const val COVER_ASPECT = 2f / 3f
 
 @Composable
+@OptIn(ExperimentalFoundationApi::class)
 fun ComicListItem(
     comic: Comic,
-    onClick: () -> Unit
+    onClick: () -> Unit,
+    onDetails: () -> Unit = {}
 ) {
     ListItem(
-        modifier = Modifier.clickable(onClick = onClick),
+        modifier = Modifier.combinedClickable(onClick = onClick, onLongClick = onDetails),
         leadingContent = {
             Box(
                 modifier = Modifier
@@ -426,8 +458,13 @@ fun ComicListItem(
             }
         },
         trailingContent = {
-            if (comic.isFavorite) {
-                Icon(Icons.Default.Favorite, contentDescription = "Favorito", tint = MaterialTheme.colorScheme.error)
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                if (comic.isFavorite) {
+                    Icon(Icons.Default.Favorite, contentDescription = "Favorito", tint = MaterialTheme.colorScheme.error)
+                }
+                IconButton(onClick = onDetails) {
+                    Icon(Icons.Default.Info, contentDescription = "Detalles")
+                }
             }
         }
     )
