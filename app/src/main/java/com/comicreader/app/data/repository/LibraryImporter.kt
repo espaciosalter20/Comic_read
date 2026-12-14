@@ -1,0 +1,216 @@
+package com.comicreader.app.data.repository
+
+import android.content.Context
+import android.net.Uri
+import android.provider.DocumentsContract
+import android.provider.DocumentsContract.Document
+import android.provider.OpenableColumns
+import com.comicreader.app.data.metadata.MetadataSyncer
+import com.comicreader.app.data.models.ComicFormat
+import dagger.hilt.android.qualifiers.ApplicationContext
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharedFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asSharedFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.launch
+import java.io.File
+import java.io.InputStream
+import javax.inject.Inject
+import javax.inject.Singleton
+
+/**
+ * Importa muchos archivos de una vez: una carpeta con todas sus subcarpetas o
+ * varios archivos elegidos juntos. Corre fuera de la pantalla (sobrevive a
+ * girar el teléfono) y publica su avance en [progress].
+ */
+@Singleton
+class LibraryImporter @Inject constructor(
+    @ApplicationContext private val context: Context,
+    private val repository: ComicRepository,
+    private val metadataSyncer: MetadataSyncer
+) {
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private var job: Job? = null
+
+    private val _progress = MutableStateFlow<ImportProgress?>(null)
+    val progress: StateFlow<ImportProgress?> = _progress.asStateFlow()
+
+    private val _finished = MutableSharedFlow<ImportSummary>(extraBufferCapacity = 1)
+    /** Un aviso por importación terminada (o cancelada). */
+    val finished: SharedFlow<ImportSummary> = _finished.asSharedFlow()
+
+    /** Carpeta elegida con el selector del sistema (árbol de documentos). */
+    fun importTree(treeUri: Uri) = start { scanTree(treeUri) }
+
+    /** Varios archivos elegidos a la vez en el selector. */
+    fun importDocuments(uris: List<Uri>) = start { scanDocuments(uris) }
+
+    /** Carpeta del almacenamiento leída directamente (con acceso a todos los archivos). */
+    fun importDirectory(dir: File) = start { scanDirectory(dir) }
+
+    fun cancel() {
+        job?.cancel()
+    }
+
+    private fun start(scan: suspend () -> List<Candidate>) {
+        if (job?.isActive == true) return
+        job = scope.launch {
+            _progress.value = ImportProgress(scanning = true)
+            val summary = ImportSummary()
+            try {
+                val candidates = scan()
+                _progress.value = ImportProgress(total = candidates.size)
+                candidates.forEachIndexed { index, c ->
+                    currentCoroutineContext().ensureActive()
+                    _progress.value = ImportProgress(done = index, total = candidates.size, current = c.name)
+                    val outcome = runCatching {
+                        repository.importStream(c.name, c.size, skipExcluded = true, folderName = c.folder, open = c.open)
+                    }.getOrNull()
+                    when (outcome) {
+                        is ImportOutcome.Added -> {
+                            summary.added++
+                            repository.generateCover(outcome.comic)
+                            metadataSyncer.enqueue(outcome.comic.id)
+                        }
+                        is ImportOutcome.AlreadyThere -> summary.alreadyThere++
+                        ImportOutcome.Excluded -> summary.excluded++
+                        ImportOutcome.Unsupported, null -> summary.failed++
+                    }
+                }
+            } catch (e: Exception) {
+                if (e is kotlinx.coroutines.CancellationException) summary.cancelled = true
+                else summary.error = e.message ?: "No se pudo leer la carpeta"
+            } finally {
+                _progress.value = null
+                _finished.tryEmit(summary)
+            }
+        }
+    }
+
+    // ---- Búsqueda de archivos ----
+
+    private class Candidate(
+        val name: String,
+        val size: Long,
+        val folder: String?,
+        val open: () -> InputStream?
+    )
+
+    private suspend fun scanTree(treeUri: Uri): List<Candidate> {
+        val resolver = context.contentResolver
+        val found = mutableListOf<Candidate>()
+        suspend fun walk(documentId: String, folderName: String?, depth: Int) {
+            if (depth > MAX_DEPTH) return
+            currentCoroutineContext().ensureActive()
+            val children = DocumentsContract.buildChildDocumentsUriUsingTree(treeUri, documentId)
+            val projection = arrayOf(
+                Document.COLUMN_DOCUMENT_ID,
+                Document.COLUMN_DISPLAY_NAME,
+                Document.COLUMN_MIME_TYPE,
+                Document.COLUMN_SIZE
+            )
+            val subfolders = mutableListOf<Pair<String, String>>()
+            resolver.query(children, projection, null, null, null)?.use { cursor ->
+                while (cursor.moveToNext()) {
+                    val id = cursor.getString(0) ?: continue
+                    val name = cursor.getString(1) ?: continue
+                    val mime = cursor.getString(2)
+                    if (name.startsWith('.')) continue
+                    if (mime == Document.MIME_TYPE_DIR) {
+                        subfolders += id to name
+                    } else if (isImportable(name)) {
+                        val size = if (cursor.isNull(3)) -1L else cursor.getLong(3)
+                        val uri = DocumentsContract.buildDocumentUriUsingTree(treeUri, id)
+                        found += Candidate(name, size, folderName) { resolver.openInputStream(uri) }
+                    }
+                }
+            }
+            subfolders.forEach { (id, name) -> walk(id, name, depth + 1) }
+        }
+        val rootId = DocumentsContract.getTreeDocumentId(treeUri)
+        val rootName = DocumentsContract.buildDocumentUriUsingTree(treeUri, rootId)
+            .let { queryString(it, Document.COLUMN_DISPLAY_NAME) }
+        walk(rootId, rootName, 0)
+        return found.sortedWith(compareBy({ it.folder ?: "" }, { it.name.lowercase() }))
+    }
+
+    private fun scanDocuments(uris: List<Uri>): List<Candidate> {
+        val resolver = context.contentResolver
+        return uris.mapNotNull { uri ->
+            val name = queryString(uri, OpenableColumns.DISPLAY_NAME) ?: return@mapNotNull null
+            val size = queryString(uri, OpenableColumns.SIZE)?.toLongOrNull() ?: -1L
+            // Elegidos uno a uno: también se aceptan imágenes sueltas
+            if (ComicFormat.fromExtension(name.substringAfterLast('.', "")) == null) return@mapNotNull null
+            Candidate(name, size, null) { resolver.openInputStream(uri) }
+        }
+    }
+
+    private fun scanDirectory(dir: File): List<Candidate> =
+        dir.walkTopDown()
+            .maxDepth(MAX_DEPTH)
+            .onEnter { !it.name.startsWith('.') && it.name != "Android" }
+            .filter { it.isFile && isImportable(it.name) }
+            .map { file -> Candidate(file.name, file.length(), file.parentFile?.name) { file.inputStream() } }
+            .sortedWith(compareBy({ it.folder ?: "" }, { it.name.lowercase() }))
+            .toList()
+
+    private fun queryString(uri: Uri, column: String): String? = runCatching {
+        context.contentResolver.query(uri, arrayOf(column), null, null, null)?.use { cursor ->
+            if (cursor.moveToFirst() && !cursor.isNull(0)) cursor.getString(0) else null
+        }
+    }.getOrNull()
+
+    private companion object {
+        const val MAX_DEPTH = 12
+
+        /**
+         * En carpetas solo se buscan cómics y libros: las imágenes sueltas
+         * (fotos, capturas) no se importan una a una.
+         */
+        fun isImportable(name: String): Boolean {
+            val format = ComicFormat.fromExtension(name.substringAfterLast('.', "")) ?: return false
+            return format != ComicFormat.IMAGE
+        }
+    }
+}
+
+/** Avance de una importación en bloque. */
+data class ImportProgress(
+    val scanning: Boolean = false,
+    val done: Int = 0,
+    val total: Int = 0,
+    val current: String? = null
+)
+
+/** Resumen al terminar una importación en bloque. */
+class ImportSummary {
+    var added = 0
+    var alreadyThere = 0
+    var excluded = 0
+    var failed = 0
+    var cancelled = false
+    var error: String? = null
+
+    /** Texto para el aviso de la biblioteca. */
+    fun message(): String {
+        error?.let { return it }
+        if (added + alreadyThere + excluded + failed == 0) {
+            return if (cancelled) "Importación cancelada" else "No se encontraron cómics ni libros en esa carpeta"
+        }
+        val parts = buildList {
+            add(if (added == 1) "1 título agregado" else "$added títulos agregados")
+            if (alreadyThere > 0) add("$alreadyThere ya estaban")
+            if (excluded > 0) add("$excluded quitados antes")
+            if (failed > 0) add("$failed con error")
+        }
+        return (if (cancelled) "Cancelado: " else "") + parts.joinToString(" · ")
+    }
+}

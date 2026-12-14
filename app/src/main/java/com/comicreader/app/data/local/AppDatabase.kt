@@ -8,13 +8,14 @@ import com.comicreader.app.data.metadata.OnlineMetadata
 import com.comicreader.app.data.metadata.OnlineMetadataDao
 
 @Database(
-    entities = [ComicEntity::class, OnlineMetadata::class],
-    version = 6,
+    entities = [ComicEntity::class, OnlineMetadata::class, ExcludedFile::class],
+    version = 7,
     exportSchema = true
 )
 abstract class AppDatabase : RoomDatabase() {
     abstract fun comicDao(): ComicDao
     abstract fun onlineMetadataDao(): OnlineMetadataDao
+    abstract fun excludedFileDao(): ExcludedFileDao
 
     companion object {
         const val NAME = "comicverse.db"
@@ -48,6 +49,17 @@ abstract class AppDatabase : RoomDatabase() {
                 db.execSQL("ALTER TABLE `online_metadata` ADD COLUMN `remoteKey` TEXT")
                 db.execSQL("ALTER TABLE `online_metadata` ADD COLUMN `isbn` TEXT")
                 db.execSQL("ALTER TABLE `online_metadata` ADD COLUMN `language` TEXT")
+            }
+        }
+
+        /** v7: archivos quitados de la biblioteca, para no reimportarlos con su carpeta. */
+        val MIGRATION_6_7 = object : Migration(6, 7) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    "CREATE TABLE IF NOT EXISTS `excluded_files` (`fileName` TEXT NOT NULL, " +
+                        "`fileSize` INTEGER NOT NULL, `excludedAt` INTEGER NOT NULL, " +
+                        "PRIMARY KEY(`fileName`, `fileSize`))"
+                )
             }
         }
 
