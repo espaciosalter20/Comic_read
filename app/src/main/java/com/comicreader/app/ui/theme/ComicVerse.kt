@@ -14,6 +14,13 @@ import androidx.compose.material3.ripple
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.material3.Text
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.unit.TextUnit
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -152,4 +159,33 @@ fun GradientProgressBar(
                 .background(ComicVerse.Firma)
         )
     }
+}
+
+/**
+ * Título en una sola línea: si no cabe en el ancho disponible, reduce la letra
+ * hasta que quepa (sin bajar de [minFontSize]), en vez de partir la palabra.
+ */
+@Composable
+fun SingleLineTitle(
+    text: String,
+    style: TextStyle,
+    modifier: Modifier = Modifier,
+    minFontSize: TextUnit = 22.sp
+) {
+    var fontSize by remember(text, style) { mutableStateOf(style.fontSize) }
+    var ready by remember(text, style) { mutableStateOf(false) }
+    Text(
+        text,
+        style = style.copy(fontSize = fontSize, lineHeight = fontSize * 1.1f),
+        maxLines = 1,
+        softWrap = false,
+        modifier = modifier.drawWithContent { if (ready) drawContent() },
+        onTextLayout = { result ->
+            if (result.didOverflowWidth && fontSize > minFontSize) {
+                fontSize = fontSize * 0.92f
+            } else {
+                ready = true
+            }
+        }
+    )
 }
