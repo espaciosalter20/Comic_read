@@ -40,6 +40,7 @@ import com.comicreader.app.data.preferences.LibraryLayout
 import com.comicreader.app.ui.theme.ComicVerse
 import com.comicreader.app.ui.theme.GradientProgressBar
 import com.comicreader.app.ui.theme.PrimaryButton
+import com.comicreader.app.ui.theme.SingleLineTitle
 import com.comicreader.app.ui.theme.bevel
 import com.comicreader.app.ui.viewmodels.ComicReaderViewModel
 import com.comicreader.app.ui.viewmodels.MetadataViewModel
@@ -219,7 +220,7 @@ private fun LibraryHeader(
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
-                Text("Biblioteca", style = MaterialTheme.typography.displaySmall)
+                SingleLineTitle("Biblioteca", style = MaterialTheme.typography.displaySmall)
                 if (count > 0) {
                     Text(
                         if (count == 1) "1 cómic" else "$count cómics",
