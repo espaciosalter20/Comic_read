@@ -4,6 +4,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.shape.CornerBasedShape
 import androidx.compose.foundation.shape.CutCornerShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.LocalContentColor
@@ -64,7 +65,7 @@ object ComicVerse {
 }
 
 /** Esquinas biseladas en diagonal (arriba-izquierda y abajo-derecha), como una viñeta. */
-fun bevel(cut: Dp): Shape = CutCornerShape(topStart = cut, topEnd = 0.dp, bottomEnd = cut, bottomStart = 0.dp)
+fun bevel(cut: Dp): CornerBasedShape = CutCornerShape(topStart = cut, topEnd = 0.dp, bottomEnd = cut, bottomStart = 0.dp)
 
 val BevelButtonShape: Shape = bevel(12.dp)
 
