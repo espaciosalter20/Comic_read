@@ -6,7 +6,12 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.viewModels
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.padding
+import androidx.compose.material3.Scaffold
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.runtime.*
@@ -14,6 +19,10 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
+import androidx.navigation.compose.currentBackStackEntryAsState
+import com.comicreader.app.ui.screens.ExploreScreen
+import com.comicreader.app.ui.screens.MainNavigationBar
+import com.comicreader.app.ui.screens.MainTab
 import androidx.navigation.compose.rememberNavController
 import com.comicreader.app.ui.screens.LibraryScreen
 import com.comicreader.app.ui.screens.OnboardingScreen
@@ -47,6 +56,7 @@ class MainActivity : ComponentActivity() {
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun ComicReaderApp(viewModel: ComicReaderViewModel, metadataViewModel: MetadataViewModel) {
     val navController = rememberNavController()
@@ -75,9 +85,28 @@ fun ComicReaderApp(viewModel: ComicReaderViewModel, metadataViewModel: MetadataV
     }
     
     val done = onboardingDone ?: return
+    val backStack by navController.currentBackStackEntryAsState()
+    val currentTab = MainTab.fromRoute(backStack?.destination?.route)
+    val selectTab: (MainTab) -> Unit = { tab ->
+        navController.navigate(tab.route) {
+            popUpTo("library") { saveState = true }
+            launchSingleTop = true
+            restoreState = true
+        }
+    }
+
+    Scaffold(
+        containerColor = MaterialTheme.colorScheme.background,
+        contentWindowInsets = WindowInsets(0, 0, 0, 0),
+        bottomBar = {
+            // La barra inferior solo en las pestañas principales; el lector va a pantalla completa
+            if (currentTab != null) MainNavigationBar(current = currentTab, onSelect = selectTab)
+        }
+    ) { padding ->
     NavHost(
         navController = navController,
-        startDestination = if (done) "library" else "onboarding"
+        startDestination = if (done) "library" else "onboarding",
+        modifier = Modifier.padding(padding).consumeWindowInsets(padding)
     ) {
         composable("onboarding") {
             OnboardingScreen(
@@ -97,17 +126,17 @@ fun ComicReaderApp(viewModel: ComicReaderViewModel, metadataViewModel: MetadataV
                 onNavigateToReader = {
                     navController.navigate("reader") { launchSingleTop = true }
                 },
-                onOpenSettings = {
-                    navController.navigate("settings") { launchSingleTop = true }
-                }
+                onOpenSettings = { selectTab(MainTab.SETTINGS) }
             )
         }
 
+        composable("explore") {
+            ExploreScreen(viewModel = viewModel)
+        }
+
         composable("settings") {
-            SettingsScreen(
-                viewModel = metadataViewModel,
-                onBack = { navController.popBackStack() }
-            )
+            // Es una pestaña: sin flecha de volver
+            SettingsScreen(viewModel = metadataViewModel, onBack = null)
         }
         
         composable("reader") {
@@ -119,5 +148,6 @@ fun ComicReaderApp(viewModel: ComicReaderViewModel, metadataViewModel: MetadataV
                 }
             )
         }
+    }
     }
 }

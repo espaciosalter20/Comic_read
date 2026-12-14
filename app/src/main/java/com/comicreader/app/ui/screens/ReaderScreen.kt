@@ -6,7 +6,14 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.*
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.graphics.Brush
+import com.comicreader.app.core.color.PageColors
+import com.comicreader.app.core.color.PageGlow
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import androidx.compose.foundation.border
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
@@ -65,6 +72,7 @@ fun ReaderScreen(
 ) {
     val readingState by viewModel.readingState.collectAsState()
     val readingSettings by viewModel.readingSettings.collectAsState()
+    val colorScript by viewModel.colorScript.collectAsState()
     
     val state = readingState ?: return
     
@@ -84,6 +92,12 @@ fun ReaderScreen(
             .fillMaxSize()
             .background(Color(readingSettings.backgroundColor))
     ) {
+        // Color Script: el fondo se ilumina con los colores de la página actual
+        ColorScriptGlow(
+            page = state.pages.getOrNull(state.currentPage),
+            enabled = colorScript && !state.isLoading
+        )
+
         when {
             state.isLoading -> {
                 LoadingView(state.error ?: "Cargando...")
@@ -128,6 +142,8 @@ fun ReaderScreen(
             onSettingsClick = { showSettingsSheet = true },
             onModeChange = { viewModel.setReadingMode(it) },
             onDirectionChange = { viewModel.setReadingDirection(it) },
+            colorScript = colorScript,
+            onColorScriptChange = { viewModel.setColorScript(it) },
             onPageChange = { viewModel.goToPage(it) }
         )
         
@@ -455,6 +471,8 @@ fun ReaderControls(
     onSettingsClick: () -> Unit,
     onModeChange: (ReadingMode) -> Unit,
     onDirectionChange: (ReadingDirection) -> Unit,
+    colorScript: Boolean,
+    onColorScriptChange: (Boolean) -> Unit,
     onPageChange: (Int) -> Unit
 ) {
     Box(
@@ -604,15 +622,60 @@ fun ReaderControls(
                         modifier = Modifier.weight(1f)
                     )
                     ControlButton(
-                        icon = Icons.Default.Settings,
-                        label = "Ajustes",
-                        onClick = onSettingsClick,
+                        icon = Icons.Default.WbSunny,
+                        label = "Color Script",
+                        selected = colorScript,
+                        onClick = { onColorScriptChange(!colorScript) },
                         modifier = Modifier.weight(1f)
                     )
                 }
             }
         }
     }
+}
+
+/**
+ * Modo Color Script: un brillo ambiental detrás de la página con sus colores
+ * (el de la parte de arriba y el de la de abajo), que cambia suavemente al pasar
+ * de página.
+ */
+@Composable
+private fun ColorScriptGlow(page: ComicPage?, enabled: Boolean) {
+    val glow by produceState<PageGlow?>(null, page?.imagePath, enabled) {
+        if (enabled && page != null) {
+            value = withContext(Dispatchers.Default) { PageColors.glowFor(page.imagePath, page.bitmap) } ?: value
+        }
+    }
+    val transparent = Color.Transparent
+    val top by animateColorAsState(
+        if (enabled && glow != null) ComicVerse.glow(glow!!.top) else transparent,
+        tween(700), label = "glowTop"
+    )
+    val bottom by animateColorAsState(
+        if (enabled && glow != null) ComicVerse.glow(glow!!.bottom) else transparent,
+        tween(700), label = "glowBottom"
+    )
+    Box(
+        Modifier
+            .fillMaxSize()
+            .drawBehind {
+                val r = size.maxDimension * 0.75f
+                drawRect(
+                    Brush.radialGradient(
+                        listOf(top.copy(alpha = top.alpha * 0.55f), Color.Transparent),
+                        center = Offset(size.width / 2f, 0f),
+                        radius = r
+                    )
+                )
+                drawRect(
+                    Brush.radialGradient(
+                        listOf(bottom.copy(alpha = bottom.alpha * 0.55f), Color.Transparent),
+                        center = Offset(size.width / 2f, size.height),
+                        radius = r
+                    )
+                )
+            }
+    )
 }
 
 @Composable

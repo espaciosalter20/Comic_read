@@ -338,11 +338,6 @@ private fun OverflowMenu(
                 leadingIcon = { Icon(Icons.Default.Delete, contentDescription = null) },
                 onClick = { onClearCache(); expanded = false }
             )
-            DropdownMenuItem(
-                text = { Text("Ajustes") },
-                leadingIcon = { Icon(Icons.Default.Settings, contentDescription = null) },
-                onClick = { onOpenSettings(); expanded = false }
-            )
         }
     }
 }
