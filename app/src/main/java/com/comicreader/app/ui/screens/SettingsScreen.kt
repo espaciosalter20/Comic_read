@@ -16,7 +16,7 @@ import com.comicreader.app.ui.viewmodels.MetadataViewModel
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun SettingsScreen(viewModel: MetadataViewModel, onBack: () -> Unit) {
+fun SettingsScreen(viewModel: MetadataViewModel, onBack: (() -> Unit)?) {
     val user by viewModel.metronUser.collectAsState()
     val connect by viewModel.connect.collectAsState()
     val auto by viewModel.autoMetadata.collectAsState()
@@ -29,10 +29,13 @@ fun SettingsScreen(viewModel: MetadataViewModel, onBack: () -> Unit) {
             TopAppBar(
                 title = { Text("Ajustes") },
                 navigationIcon = {
-                    IconButton(onClick = onBack) {
-                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Volver")
+                    if (onBack != null) {
+                        IconButton(onClick = onBack) {
+                            Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Volver")
+                        }
                     }
-                }
+                },
+                colors = TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.background)
             )
         }
     ) { padding ->

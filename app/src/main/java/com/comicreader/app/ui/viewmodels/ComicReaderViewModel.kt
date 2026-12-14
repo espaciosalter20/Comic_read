@@ -20,6 +20,7 @@ import com.comicreader.app.data.metadata.MetadataSyncer
 import com.comicreader.app.data.metadata.OnlineMetadata
 import com.comicreader.app.data.preferences.LibraryLayout
 import com.comicreader.app.data.preferences.LibraryPreferences
+import com.comicreader.app.data.preferences.AppPreferences
 import com.comicreader.app.data.repository.ComicRepository
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -41,6 +42,7 @@ class ComicReaderViewModel @Inject constructor(
     private val panelDetector: PanelDetectionEngine,
     private val epubOpener: EpubOpener,
     private val libraryPreferences: LibraryPreferences,
+    private val appPreferences: AppPreferences,
     private val metadataRepository: MetadataRepository,
     private val metadataSyncer: MetadataSyncer
 ) : ViewModel() {
@@ -75,6 +77,14 @@ class ComicReaderViewModel @Inject constructor(
     // Configuración de lectura
     private val _readingSettings = MutableStateFlow(ReadingSettings())
     val readingSettings: StateFlow<ReadingSettings> = _readingSettings.asStateFlow()
+    
+    /** Modo Color Script (se guarda entre sesiones). */
+    val colorScript: StateFlow<Boolean> = appPreferences.colorScript
+        .stateIn(viewModelScope, SharingStarted.Eagerly, true)
+
+    fun setColorScript(enabled: Boolean) {
+        viewModelScope.launch { appPreferences.setColorScript(enabled) }
+    }
     
     // Eventos de UI
     private val _uiEvents = MutableSharedFlow<UiEvent>()
