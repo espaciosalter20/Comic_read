@@ -1,5 +1,6 @@
 package com.comicreader.app.ui.screens
 
+import com.comicreader.app.ui.theme.BevelButtonShape
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.*
@@ -24,7 +25,7 @@ fun MetronAccountForm(
     if (connectedUser != null) {
         Text("Conectado como $connectedUser", style = MaterialTheme.typography.bodyLarge)
         Spacer(Modifier.height(8.dp))
-        OutlinedButton(onClick = onDisconnect) { Text("Desconectar") }
+        OutlinedButton(shape = BevelButtonShape, onClick = onDisconnect) { Text("Desconectar") }
         return
     }
     var user by rememberSaveable { mutableStateOf("") }
@@ -57,7 +58,7 @@ fun MetronAccountForm(
     }
     Spacer(Modifier.height(12.dp))
     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        Button(onClick = { onConnect(user, pass) }, enabled = connect !is ConnectResult.Checking) {
+        Button(shape = BevelButtonShape, onClick = { onConnect(user, pass) }, enabled = connect !is ConnectResult.Checking) {
             if (connect is ConnectResult.Checking) {
                 CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp)
             } else {

@@ -1,5 +1,6 @@
 package com.comicreader.app.ui.screens
 
+import com.comicreader.app.ui.theme.BevelButtonShape
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
@@ -61,7 +62,7 @@ fun OnboardingScreen(viewModel: MetadataViewModel, onDone: () -> Unit) {
                     TextButton(onClick = { finish() }) { Text("Saltar") }
                     Spacer(Modifier.width(8.dp))
                 }
-                Button(onClick = { finish() }, enabled = user != null || connect !is ConnectResult.Checking) {
+                Button(shape = BevelButtonShape, onClick = { finish() }, enabled = user != null || connect !is ConnectResult.Checking) {
                     Text(if (user != null) "Empezar" else "Continuar sin Metron")
                 }
             }

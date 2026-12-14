@@ -505,7 +505,7 @@ data class LibraryState(
     val isLoading: Boolean = false,
     val searchQuery: String = "",
     val sortOrder: SortOrder = SortOrder.TITLE,
-    val layout: LibraryLayout = LibraryLayout.GRID,
+    val layout: LibraryLayout = LibraryLayout.PILE,
     val masonryAvailable: Boolean = false
 )
 

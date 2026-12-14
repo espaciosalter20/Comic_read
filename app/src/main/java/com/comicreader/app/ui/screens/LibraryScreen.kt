@@ -4,7 +4,10 @@ import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.background
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.grid.*
@@ -18,9 +21,12 @@ import androidx.compose.material.icons.automirrored.filled.ViewList
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
@@ -31,11 +37,38 @@ import coil.request.ImageRequest
 import com.comicreader.app.data.models.Comic
 import com.comicreader.app.data.models.ComicFormat
 import com.comicreader.app.data.preferences.LibraryLayout
-import com.comicreader.app.ui.theme.CoverTheme
+import com.comicreader.app.ui.theme.ComicVerse
+import com.comicreader.app.ui.theme.GradientProgressBar
+import com.comicreader.app.ui.theme.PrimaryButton
+import com.comicreader.app.ui.theme.bevel
 import com.comicreader.app.ui.viewmodels.ComicReaderViewModel
 import com.comicreader.app.ui.viewmodels.MetadataViewModel
 
-@OptIn(ExperimentalMaterial3Api::class)
+/** Filtros rápidos de la biblioteca. */
+private enum class LibraryFilter(val label: String) {
+    ALL("Todos"),
+    READING("En curso"),
+    FAVORITES("Favoritos"),
+    FINISHED("Terminados");
+
+    fun matches(c: Comic): Boolean = when (this) {
+        ALL -> true
+        READING -> c.readFraction().let { it > 0f && it < 1f }
+        FAVORITES -> c.isFavorite
+        FINISHED -> c.readFraction() >= 1f
+    }
+}
+
+private val SUPPORTED_MIME_TYPES = arrayOf(
+    "application/pdf",
+    "application/epub+zip",
+    "application/x-cbr",
+    "application/x-cbz",
+    "application/zip",
+    "application/x-rar-compressed",
+    "image/*"
+)
+
 @Composable
 fun LibraryScreen(
     viewModel: ComicReaderViewModel,
@@ -47,22 +80,21 @@ fun LibraryScreen(
     val details by viewModel.details.collectAsState()
     val search by metadataViewModel.search.collectAsState()
     val metronUser by metadataViewModel.metronUser.collectAsState()
-    
+    var filter by rememberSaveable { mutableStateOf(LibraryFilter.ALL) }
+
     details?.let { d ->
-        // Capa 2: la ficha se abre sobre la biblioteca, con los colores de la portada
-        CoverTheme(d.comic.coverSeedColor) {
-            ComicDetailsSheet(
-                details = d,
-                onDismiss = viewModel::hideDetails,
-                onRead = {
-                    viewModel.hideDetails()
-                    viewModel.openComic(d.comic)
-                },
-                onToggleFavorite = { viewModel.toggleFavorite(d.comic) },
-                onDelete = { viewModel.deleteComic(d.comic) },
-                onSearchData = { metadataViewModel.openSearch(d.comic) }
-            )
-        }
+        // Capa 2: la ficha se abre sobre la biblioteca
+        ComicDetailsSheet(
+            details = d,
+            onDismiss = viewModel::hideDetails,
+            onRead = {
+                viewModel.hideDetails()
+                viewModel.openComic(d.comic)
+            },
+            onToggleFavorite = { viewModel.toggleFavorite(d.comic) },
+            onDelete = { viewModel.deleteComic(d.comic) },
+            onSearchData = { metadataViewModel.openSearch(d.comic) }
+        )
     }
 
     search?.let { s ->
@@ -85,116 +117,78 @@ fun LibraryScreen(
         // el ViewModel, que navega al lector cuando el cómic está listo.
         uri?.let { viewModel.importAndOpen(it) }
     }
-    
+    val openFile = { filePickerLauncher.launch(SUPPORTED_MIME_TYPES) }
+
     Scaffold(
+        containerColor = ComicVerse.Fondo,
         topBar = {
-            TopAppBar(
-                title = { Text("Biblioteca de Cómics") },
-                actions = {
-                    IconButton(onClick = {
-                        // Abrir selector de archivos
-                        filePickerLauncher.launch(
-                            arrayOf(
-                                "application/pdf",
-                                "application/epub+zip",
-                                "application/x-cbr",
-                                "application/x-cbz",
-                                "application/zip",
-                                "application/x-rar-compressed",
-                                "image/*"
-                            )
-                        )
-                    }) {
-                        Icon(Icons.Default.Add, contentDescription = "Añadir cómic")
-                    }
-                    LayoutMenu(
-                        current = libraryState.layout,
-                        masonryAvailable = libraryState.masonryAvailable,
-                        onSelect = viewModel::setLibraryLayout
-                    )
-                    IconButton(onClick = { viewModel.clearCache() }) {
-                        Icon(Icons.Default.Delete, contentDescription = "Limpiar caché")
-                    }
-                    IconButton(onClick = onOpenSettings) {
-                        Icon(Icons.Default.Settings, contentDescription = "Ajustes")
-                    }
-                }
-            )
-        },
-        floatingActionButton = {
-            ExtendedFloatingActionButton(
-                onClick = {
-                    filePickerLauncher.launch(
-                        arrayOf(
-                            "application/pdf",
-                            "application/epub+zip",
-                            "application/x-cbr",
-                            "application/x-cbz",
-                            "application/zip",
-                            "application/x-rar-compressed",
-                            "image/*"
-                        )
-                    )
-                },
-                icon = { Icon(Icons.Default.FolderOpen, contentDescription = null) },
-                text = { Text("Abrir archivo") }
+            LibraryHeader(
+                count = libraryState.comics.size,
+                layout = libraryState.layout,
+                masonryAvailable = libraryState.masonryAvailable,
+                filter = filter,
+                showFilters = libraryState.comics.isNotEmpty(),
+                onFilter = { filter = it },
+                onLayout = viewModel::setLibraryLayout,
+                onAdd = openFile,
+                onClearCache = viewModel::clearCache,
+                onOpenSettings = onOpenSettings
             )
         }
     ) { paddingValues ->
+        val comics = remember(libraryState.comics, filter) { libraryState.comics.filter(filter::matches) }
         if (libraryState.comics.isEmpty()) {
             EmptyLibraryView(
-                onOpenFile = {
-                    filePickerLauncher.launch(
-                        arrayOf(
-                            "application/pdf",
-                            "application/epub+zip",
-                            "application/x-cbr",
-                            "application/x-cbz",
-                            "application/zip",
-                            "application/x-rar-compressed",
-                            "image/*"
-                        )
-                    )
-                },
+                onOpenFile = openFile,
                 modifier = Modifier.padding(paddingValues)
             )
+        } else if (comics.isEmpty()) {
+            Box(Modifier.padding(paddingValues).fillMaxSize(), contentAlignment = Alignment.Center) {
+                Text(
+                    "No hay cómics en «${filter.label}».",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = ComicVerse.TextoSecundario
+                )
+            }
         } else {
             val openComic: (Comic) -> Unit = { viewModel.openComic(it) } // el ViewModel elige el lector
             when (libraryState.layout) {
+                LibraryLayout.PILE -> ComicPile(
+                    comics = comics,
+                    onRead = openComic,
+                    onDetails = viewModel::showDetails,
+                    modifier = Modifier
+                        .padding(paddingValues)
+                        .fillMaxSize()
+                )
                 LibraryLayout.GRID -> LazyVerticalGrid(
                     columns = GridCells.Adaptive(minSize = 120.dp),
                     contentPadding = PaddingValues(16.dp),
-                    horizontalArrangement = Arrangement.spacedBy(12.dp),
-                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                    horizontalArrangement = Arrangement.spacedBy(14.dp),
+                    verticalArrangement = Arrangement.spacedBy(18.dp),
                     modifier = Modifier.padding(paddingValues)
                 ) {
-                    items(libraryState.comics, key = { it.id }) { comic ->
-                        CoverTheme(comic.coverSeedColor) {
-                            ComicCard(comic = comic, onClick = { openComic(comic) }, onLongClick = { viewModel.showDetails(comic) })
-                        }
+                    items(comics, key = { it.id }) { comic ->
+                        ComicCard(comic = comic, onClick = { openComic(comic) }, onLongClick = { viewModel.showDetails(comic) })
                     }
                 }
                 LibraryLayout.LIST -> LazyColumn(
                     contentPadding = PaddingValues(vertical = 8.dp),
                     modifier = Modifier.padding(paddingValues)
                 ) {
-                    listItems(libraryState.comics, key = { it.id }) { comic ->
-                        CoverTheme(comic.coverSeedColor) {
-                            ComicListItem(comic = comic, onClick = { openComic(comic) }, onDetails = { viewModel.showDetails(comic) })
-                        }
+                    listItems(comics, key = { it.id }) { comic ->
+                        ComicListItem(comic = comic, onClick = { openComic(comic) }, onDetails = { viewModel.showDetails(comic) })
                     }
                 }
                 LibraryLayout.MASONRY -> LazyVerticalStaggeredGrid(
                     columns = StaggeredGridCells.Adaptive(minSize = 120.dp),
                     contentPadding = PaddingValues(16.dp),
-                    horizontalArrangement = Arrangement.spacedBy(12.dp),
-                    verticalItemSpacing = 12.dp,
+                    horizontalArrangement = Arrangement.spacedBy(14.dp),
+                    verticalItemSpacing = 18.dp,
                     modifier = Modifier.padding(paddingValues)
                 ) {
-                    staggeredItems(libraryState.comics, key = { it.id }) { comic ->
-                        CoverTheme(comic.coverSeedColor) {
-                            ComicCard(comic = comic, onClick = { openComic(comic) }, onLongClick = { viewModel.showDetails(comic) }, naturalAspect = true)
-                        }
+                    staggeredItems(comics, key = { it.id }) { comic ->
+                        ComicCard(comic = comic, onClick = { openComic(comic) }, onLongClick = { viewModel.showDetails(comic) }, naturalAspect = true)
                     }
                 }
             }
@@ -202,42 +196,153 @@ fun LibraryScreen(
     }
 }
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun LayoutMenu(
+private fun LibraryHeader(
+    count: Int,
+    layout: LibraryLayout,
+    masonryAvailable: Boolean,
+    filter: LibraryFilter,
+    showFilters: Boolean,
+    onFilter: (LibraryFilter) -> Unit,
+    onLayout: (LibraryLayout) -> Unit,
+    onAdd: () -> Unit,
+    onClearCache: () -> Unit,
+    onOpenSettings: () -> Unit
+) {
+    Column(
+        Modifier
+            .fillMaxWidth()
+            .background(ComicVerse.Fondo)
+            .statusBarsPadding()
+            .padding(start = 20.dp, end = 8.dp, top = 8.dp)
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) {
+                Text("Biblioteca", style = MaterialTheme.typography.displaySmall)
+                if (count > 0) {
+                    Text(
+                        if (count == 1) "1 cómic" else "$count cómics",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = ComicVerse.TextoSecundario
+                    )
+                }
+            }
+            IconButton(onClick = onAdd) {
+                Icon(Icons.Default.Add, contentDescription = "Añadir cómic")
+            }
+            LayoutSwitch(current = layout, onSelect = onLayout)
+            OverflowMenu(
+                current = layout,
+                masonryAvailable = masonryAvailable,
+                onLayout = onLayout,
+                onClearCache = onClearCache,
+                onOpenSettings = onOpenSettings
+            )
+        }
+        if (showFilters) {
+            Row(
+                Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState())
+                    .padding(top = 8.dp, bottom = 4.dp, end = 12.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                LibraryFilter.entries.forEach { f ->
+                    val selected = f == filter
+                    FilterChip(
+                        selected = selected,
+                        onClick = { onFilter(f) },
+                        label = { Text(f.label) },
+                        colors = FilterChipDefaults.filterChipColors(
+                            containerColor = Color.Transparent,
+                            labelColor = ComicVerse.TextoSecundario,
+                            selectedContainerColor = ComicVerse.ChipActivo,
+                            selectedLabelColor = ComicVerse.Fucsia
+                        ),
+                        border = FilterChipDefaults.filterChipBorder(
+                            enabled = true,
+                            selected = selected,
+                            borderColor = ComicVerse.Borde,
+                            selectedBorderColor = ComicVerse.Fucsia,
+                            borderWidth = 1.5.dp,
+                            selectedBorderWidth = 1.5.dp
+                        )
+                    )
+                }
+            }
+        }
+    }
+}
+
+/** Selector Pila / Cuadrícula / Lista, siempre a la vista. */
+@Composable
+private fun LayoutSwitch(current: LibraryLayout, onSelect: (LibraryLayout) -> Unit) {
+    Row(
+        Modifier
+            .clip(bevel(8.dp))
+            .background(ComicVerse.Tarjeta)
+            .padding(3.dp),
+        horizontalArrangement = Arrangement.spacedBy(2.dp)
+    ) {
+        listOf(
+            Triple(LibraryLayout.PILE, Icons.Default.Layers, "Vista pila"),
+            Triple(LibraryLayout.GRID, Icons.Default.GridView, "Vista cuadrícula"),
+            Triple(LibraryLayout.LIST, Icons.AutoMirrored.Filled.ViewList, "Vista lista")
+        ).forEach { (layout, icon, label) ->
+            val selected = current == layout || (layout == LibraryLayout.GRID && current == LibraryLayout.MASONRY)
+            IconButton(
+                onClick = { onSelect(layout) },
+                modifier = Modifier
+                    .size(40.dp)
+                    .clip(bevel(6.dp))
+                    .background(if (selected) Color(0xFF2E2142) else Color.Transparent)
+            ) {
+                Icon(
+                    icon,
+                    contentDescription = label,
+                    tint = if (selected) ComicVerse.Fucsia else ComicVerse.TextoSecundario,
+                    modifier = Modifier.size(20.dp)
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun OverflowMenu(
     current: LibraryLayout,
     masonryAvailable: Boolean,
-    onSelect: (LibraryLayout) -> Unit
+    onLayout: (LibraryLayout) -> Unit,
+    onClearCache: () -> Unit,
+    onOpenSettings: () -> Unit
 ) {
     var expanded by remember { mutableStateOf(false) }
     Box {
         IconButton(onClick = { expanded = true }) {
-            Icon(
-                when (current) {
-                    LibraryLayout.GRID -> Icons.Default.GridView
-                    LibraryLayout.LIST -> Icons.AutoMirrored.Filled.ViewList
-                    LibraryLayout.MASONRY -> Icons.Default.Dashboard
-                },
-                contentDescription = "Cambiar vista"
-            )
+            Icon(Icons.Default.MoreVert, contentDescription = "Más opciones")
         }
         DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
-            val options = buildList {
-                add(LibraryLayout.GRID to "Cuadrícula")
-                add(LibraryLayout.LIST to "Lista")
-                if (masonryAvailable) add(LibraryLayout.MASONRY to "Mosaico (tamaños reales)")
-            }
-            options.forEach { (layout, label) ->
+            if (masonryAvailable) {
                 DropdownMenuItem(
-                    text = { Text(label) },
-                    onClick = {
-                        onSelect(layout)
-                        expanded = false
-                    },
+                    text = { Text("Mosaico (tamaños reales)") },
+                    leadingIcon = { Icon(Icons.Default.Dashboard, contentDescription = null) },
                     trailingIcon = {
-                        if (layout == current) Icon(Icons.Default.Check, contentDescription = null)
-                    }
+                        if (current == LibraryLayout.MASONRY) Icon(Icons.Default.Check, contentDescription = null)
+                    },
+                    onClick = { onLayout(LibraryLayout.MASONRY); expanded = false }
                 )
             }
+            DropdownMenuItem(
+                text = { Text("Limpiar caché") },
+                leadingIcon = { Icon(Icons.Default.Delete, contentDescription = null) },
+                onClick = { onClearCache(); expanded = false }
+            )
+            DropdownMenuItem(
+                text = { Text("Ajustes") },
+                leadingIcon = { Icon(Icons.Default.Settings, contentDescription = null) },
+                onClick = { onOpenSettings(); expanded = false }
+            )
         }
     }
 }
@@ -259,12 +364,12 @@ fun EmptyLibraryView(
                 Icons.Default.MenuBook,
                 contentDescription = null,
                 modifier = Modifier.size(96.dp),
-                tint = MaterialTheme.colorScheme.primary.copy(alpha = 0.5f)
+                tint = ComicVerse.Fucsia.copy(alpha = 0.6f)
             )
             
             Text(
                 "Tu biblioteca está vacía",
-                style = MaterialTheme.typography.headlineSmall
+                style = MaterialTheme.typography.headlineMedium
             )
             
             Text(
@@ -275,9 +380,8 @@ fun EmptyLibraryView(
             
             Spacer(modifier = Modifier.height(8.dp))
             
-            Button(onClick = onOpenFile) {
+            PrimaryButton(onClick = onOpenFile) {
                 Icon(Icons.Default.FolderOpen, contentDescription = null)
-                Spacer(modifier = Modifier.width(8.dp))
                 Text("Abrir archivo")
             }
             
@@ -290,12 +394,17 @@ fun EmptyLibraryView(
             )
             
             Row(
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
             ) {
                 listOf("CBR", "CBZ", "PDF", "EPUB", "ZIP", "RAR", "JPG").forEach { format ->
-                    SuggestionChip(
-                        onClick = { },
-                        label = { Text(format) }
+                    Text(
+                        format,
+                        style = MaterialTheme.typography.labelMedium,
+                        color = ComicVerse.Texto,
+                        modifier = Modifier
+                            .clip(bevel(6.dp))
+                            .background(ComicVerse.Tarjeta)
+                            .padding(horizontal = 8.dp, vertical = 5.dp)
                     )
                 }
             }
@@ -313,15 +422,23 @@ fun ComicCard(
     naturalAspect: Boolean = false
 ) {
     val showNatural = naturalAspect && comic.coverPath != null
-    Card(
+    val glow = ComicVerse.glow(comic.coverSeedColor)
+    val coverShape = RoundedCornerShape(4.dp)
+    Column(
         modifier = Modifier
             .fillMaxWidth()
-            .then(if (showNatural) Modifier else Modifier.aspectRatio(COVER_ASPECT))
             .combinedClickable(onClick = onClick, onLongClick = onLongClick),
-        shape = RoundedCornerShape(12.dp)
+        verticalArrangement = Arrangement.spacedBy(6.dp)
     ) {
-        Box {
-            // Portada
+        // Portada sin bordes, con una sombra del color de la propia portada
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .then(if (showNatural) Modifier else Modifier.aspectRatio(COVER_ASPECT))
+                .shadow(14.dp, coverShape, ambientColor = glow, spotColor = glow)
+                .clip(coverShape)
+                .background(ComicVerse.Tarjeta)
+        ) {
             if (comic.coverPath != null) {
                 AsyncImage(
                     model = ImageRequest.Builder(LocalContext.current)
@@ -333,11 +450,8 @@ fun ComicCard(
                     modifier = if (showNatural) Modifier.fillMaxWidth() else Modifier.fillMaxSize()
                 )
             } else {
-                // Placeholder
                 Box(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .padding(16.dp),
+                    modifier = Modifier.fillMaxSize().padding(16.dp),
                     contentAlignment = Alignment.Center
                 ) {
                     Icon(
@@ -348,75 +462,39 @@ fun ComicCard(
                         },
                         contentDescription = null,
                         modifier = Modifier.size(48.dp),
-                        tint = MaterialTheme.colorScheme.primary
+                        tint = glow
                     )
                 }
             }
-            
-            // Información en la parte inferior
-            // Franja con el color de la portada (Material You por cómic)
-            Surface(
-                color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.94f),
-                contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
-                modifier = Modifier
-                    .align(Alignment.BottomCenter)
-                    .fillMaxWidth()
-            ) {
-                Column(
-                    modifier = Modifier.padding(8.dp)
-                ) {
-                    Text(
-                        comic.title,
-                        style = MaterialTheme.typography.bodyMedium,
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                    
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween
-                    ) {
-                        Text(
-                            comic.format.name,
-                            style = MaterialTheme.typography.labelSmall,
-                            color = LocalContentColor.current.copy(alpha = 0.7f)
-                        )
-                        
-                        if (comic.currentPage > 0) {
-                            Text(
-                                "${comic.currentPage + 1}/${comic.totalPages}",
-                                style = MaterialTheme.typography.labelSmall,
-                                fontWeight = FontWeight.SemiBold
-                            )
-                        }
-                    }
-                    
-                    // Barra de progreso
-                    if (comic.totalPages > 0 && comic.currentPage > 0) {
-                        LinearProgressIndicator(
-                            progress = { comic.currentPage.toFloat() / comic.totalPages },
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(top = 4.dp)
-                                .clip(RoundedCornerShape(2.dp)),
-                        )
-                    }
-                }
-            }
-            
-            // Badge de favorito
             if (comic.isFavorite) {
                 Icon(
                     Icons.Default.Favorite,
                     contentDescription = "Favorito",
-                    tint = MaterialTheme.colorScheme.error,
+                    tint = ComicVerse.Fucsia,
                     modifier = Modifier
                         .align(Alignment.TopEnd)
-                        .padding(8.dp)
-                        .size(24.dp)
+                        .padding(6.dp)
+                        .size(20.dp)
                 )
             }
         }
+
+        val fraction = comic.readFraction()
+        if (fraction > 0f) GradientProgressBar(fraction, height = 3.dp)
+        Text(
+            comic.title,
+            style = MaterialTheme.typography.bodyMedium,
+            fontWeight = FontWeight.SemiBold,
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis
+        )
+        Text(
+            if (fraction > 0f && fraction < 1f && comic.format != ComicFormat.EPUB)
+                "${comic.format.name} · ${comic.currentPage + 1}/${comic.totalPages}"
+            else comic.format.name,
+            style = MaterialTheme.typography.labelSmall,
+            color = ComicVerse.TextoSecundario
+        )
     }
 }
 
@@ -432,6 +510,7 @@ fun ComicListItem(
 ) {
     ListItem(
         modifier = Modifier.combinedClickable(onClick = onClick, onLongClick = onDetails),
+        colors = ListItemDefaults.colors(containerColor = ComicVerse.Fondo),
         leadingContent = {
             Box(
                 modifier = Modifier
@@ -451,7 +530,7 @@ fun ComicListItem(
                     Icon(
                         if (comic.format == ComicFormat.PDF) Icons.Default.PictureAsPdf else Icons.Default.Book,
                         contentDescription = null,
-                        tint = MaterialTheme.colorScheme.primary
+                        tint = ComicVerse.Fucsia
                     )
                 }
             }
@@ -467,21 +546,15 @@ fun ComicListItem(
                     else comic.format.name,
                     style = MaterialTheme.typography.labelSmall
                 )
-                if (comic.totalPages > 0 && comic.currentPage > 0) {
-                    LinearProgressIndicator(
-                        progress = { comic.currentPage.toFloat() / comic.totalPages },
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(top = 4.dp)
-                            .clip(RoundedCornerShape(2.dp))
-                    )
+                if (comic.readFraction() > 0f) {
+                    GradientProgressBar(comic.readFraction(), Modifier.padding(top = 6.dp), height = 3.dp)
                 }
             }
         },
         trailingContent = {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 if (comic.isFavorite) {
-                    Icon(Icons.Default.Favorite, contentDescription = "Favorito", tint = MaterialTheme.colorScheme.error)
+                    Icon(Icons.Default.Favorite, contentDescription = "Favorito", tint = ComicVerse.Fucsia)
                 }
                 IconButton(onClick = onDetails) {
                     Icon(Icons.Default.Info, contentDescription = "Detalles")

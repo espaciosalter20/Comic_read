@@ -1,7 +1,16 @@
 package com.comicreader.app.ui.screens
 
 import android.graphics.BitmapFactory
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.core.*
+import androidx.compose.foundation.border
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.ArrowForward
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -18,7 +27,11 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.sp
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
@@ -36,9 +49,13 @@ import coil.compose.AsyncImage
 import coil.request.ImageRequest
 import com.comicreader.app.core.reader.PageGestures
 import com.comicreader.app.data.models.*
+import com.comicreader.app.ui.theme.ComicVerse
+import com.comicreader.app.ui.theme.GradientProgressBar
+import com.comicreader.app.ui.theme.bevel
 import com.comicreader.app.ui.viewmodels.ComicReaderViewModel
 import kotlinx.coroutines.launch
 import kotlin.math.abs
+import kotlin.math.roundToInt
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -102,17 +119,17 @@ fun ReaderScreen(
             }
         }
         
-        // Controles superpuestos
-        if (showControls) {
-            ReaderControls(
-                state = state,
-                settings = readingSettings,
-                onBack = onNavigateBack,
-                onSettingsClick = { showSettingsSheet = true },
-                onModeChange = { viewModel.setReadingMode(it) },
-                onPageChange = { viewModel.goToPage(it) }
-            )
-        }
+        // Controles flotantes: desaparecen mientras se lee y vuelven al tocar
+        ReaderControls(
+            state = state,
+            settings = readingSettings,
+            visible = showControls,
+            onBack = onNavigateBack,
+            onSettingsClick = { showSettingsSheet = true },
+            onModeChange = { viewModel.setReadingMode(it) },
+            onDirectionChange = { viewModel.setReadingDirection(it) },
+            onPageChange = { viewModel.goToPage(it) }
+        )
         
         // Panel de ajustes
         if (showSettingsSheet) {
@@ -421,111 +438,208 @@ fun ZoomableImage(
     }
 }
 
+private val FloatingShape = bevel(16.dp)
+
+private fun Modifier.floatingPanel() = this
+    .clip(FloatingShape)
+    .background(ComicVerse.Flotante)
+    .border(1.dp, ComicVerse.Texto.copy(alpha = 0.1f), FloatingShape)
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun ReaderControls(
     state: ReadingState,
     settings: ReadingSettings,
+    visible: Boolean,
     onBack: () -> Unit,
     onSettingsClick: () -> Unit,
     onModeChange: (ReadingMode) -> Unit,
+    onDirectionChange: (ReadingDirection) -> Unit,
     onPageChange: (Int) -> Unit
 ) {
-    Column(
-        modifier = Modifier.fillMaxSize()
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .systemBarsPadding()
+            .padding(12.dp)
     ) {
-        // Top bar
-        TopAppBar(
-            title = { Text(state.comic.title, maxLines = 1) },
-            navigationIcon = {
+        // Barra superior flotante
+        AnimatedVisibility(
+            visible = visible,
+            enter = fadeIn(tween(220)) + slideInVertically(tween(220)) { -it / 3 },
+            exit = fadeOut(tween(220)) + slideOutVertically(tween(220)) { -it / 3 },
+            modifier = Modifier.align(Alignment.TopCenter)
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .floatingPanel()
+                    .padding(horizontal = 4.dp, vertical = 6.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
                 IconButton(onClick = onBack) {
-                    Icon(Icons.Default.ArrowBack, "Volver")
+                    Icon(Icons.AutoMirrored.Filled.ArrowBack, "Volver", tint = ComicVerse.Texto)
                 }
-            },
-            actions = {
-                // Botón de modo de lectura
-                IconButton(onClick = {
-                    val nextMode = when (settings.readingMode) {
-                        ReadingMode.PAGE -> ReadingMode.PANEL
-                        ReadingMode.PANEL -> ReadingMode.CONTINUOUS
-                        ReadingMode.CONTINUOUS -> ReadingMode.WEBTOON
-                        ReadingMode.WEBTOON -> ReadingMode.PAGE
-                    }
-                    onModeChange(nextMode)
-                }) {
-                    Icon(
-                        when (settings.readingMode) {
-                            ReadingMode.PAGE -> Icons.Default.Fullscreen
-                            ReadingMode.PANEL -> Icons.Default.GridView
-                            ReadingMode.CONTINUOUS -> Icons.Default.ViewAgenda
-                            ReadingMode.WEBTOON -> Icons.Default.ViewDay
-                        },
-                        contentDescription = "Modo: ${settings.readingMode.name}"
+                Column(Modifier.weight(1f)) {
+                    Text(
+                        state.comic.title,
+                        style = MaterialTheme.typography.titleLarge.copy(fontSize = 20.sp, lineHeight = 22.sp),
+                        color = ComicVerse.Texto,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Text(
+                        "Pág. ${state.currentPage + 1} de ${state.pages.size}",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = ComicVerse.TextoSecundario
                     )
                 }
-                
                 IconButton(onClick = onSettingsClick) {
-                    Icon(Icons.Default.Settings, "Ajustes")
+                    Icon(Icons.Default.Tune, "Ajustes de lectura", tint = ComicVerse.Texto)
                 }
-            },
-            colors = TopAppBarDefaults.topAppBarColors(
-                containerColor = Color.Black.copy(alpha = 0.7f),
-                titleContentColor = Color.White,
-                navigationIconContentColor = Color.White,
-                actionIconContentColor = Color.White
-            )
-        )
-        
-        Spacer(modifier = Modifier.weight(1f))
-        
-        // Bottom bar con slider de página
-        Surface(
-            color = Color.Black.copy(alpha = 0.7f),
-            modifier = Modifier.fillMaxWidth()
+            }
+        }
+
+        // Panel inferior flotante: progreso y modos
+        AnimatedVisibility(
+            visible = visible,
+            enter = fadeIn(tween(220)) + slideInVertically(tween(220)) { it / 3 },
+            exit = fadeOut(tween(220)) + slideOutVertically(tween(220)) { it / 3 },
+            modifier = Modifier.align(Alignment.BottomCenter)
         ) {
             Column(
-                modifier = Modifier.padding(16.dp)
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .floatingPanel()
+                    .padding(start = 14.dp, end = 14.dp, top = 10.dp, bottom = 6.dp)
             ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween
-                ) {
-                    Text(
-                        "Página ${state.currentPage + 1}",
-                        color = Color.White
-                    )
-                    Text(
-                        "de ${state.pages.size}",
-                        color = Color.White.copy(alpha = 0.7f)
-                    )
-                }
-                
                 if (state.pages.size > 1) {
-                    Slider(
-                        value = state.currentPage.toFloat(),
-                        onValueChange = { onPageChange(it.toInt()) },
-                        valueRange = 0f..(state.pages.size - 1).toFloat(),
-                        steps = state.pages.size - 2,
-                        colors = SliderDefaults.colors(
-                            thumbColor = Color.White,
-                            activeTrackColor = Color.White
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(
+                            "${state.currentPage + 1}",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = ComicVerse.TextoSecundario,
+                            modifier = Modifier.widthIn(min = 28.dp)
                         )
-                    )
+                        Slider(
+                            value = state.currentPage.toFloat(),
+                            onValueChange = { onPageChange(it.roundToInt()) },
+                            valueRange = 0f..(state.pages.size - 1).toFloat(),
+                            modifier = Modifier.weight(1f).padding(horizontal = 8.dp),
+                            thumb = {
+                                Box(
+                                    Modifier
+                                        .size(18.dp)
+                                        .background(ComicVerse.Fucsia.copy(alpha = 0.25f), CircleShape)
+                                        .padding(3.dp)
+                                        .background(ComicVerse.Fucsia, CircleShape)
+                                )
+                            },
+                            track = { sliderState ->
+                                val range = sliderState.valueRange
+                                val span = range.endInclusive - range.start
+                                val fraction = if (span > 0f) (sliderState.value - range.start) / span else 0f
+                                GradientProgressBar(fraction)
+                            }
+                        )
+                        Text(
+                            "${state.pages.size}",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = ComicVerse.TextoSecundario
+                        )
+                    }
                 }
-                
+
                 // Info del panel si está en modo panel
                 if (settings.readingMode == ReadingMode.PANEL) {
                     val currentPage = state.pages.getOrNull(state.currentPage)
                     if (currentPage != null && currentPage.panels.isNotEmpty()) {
                         Text(
-                            "Panel ${state.currentPanel + 1} de ${currentPage.panels.size}",
-                            color = Color.White.copy(alpha = 0.7f),
+                            "Viñeta ${state.currentPanel + 1} de ${currentPage.panels.size}",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = ComicVerse.TextoSecundario,
                             modifier = Modifier.align(Alignment.CenterHorizontally)
                         )
                     }
                 }
+
+                Row(Modifier.fillMaxWidth()) {
+                    val nextMode = when (settings.readingMode) {
+                        ReadingMode.PAGE -> ReadingMode.CONTINUOUS
+                        ReadingMode.PANEL -> ReadingMode.PAGE
+                        ReadingMode.CONTINUOUS -> ReadingMode.WEBTOON
+                        ReadingMode.WEBTOON -> ReadingMode.PAGE
+                    }
+                    ControlButton(
+                        icon = when (settings.readingMode) {
+                            ReadingMode.PAGE -> Icons.Default.Fullscreen
+                            ReadingMode.PANEL -> Icons.Default.Fullscreen
+                            ReadingMode.CONTINUOUS -> Icons.Default.ViewAgenda
+                            ReadingMode.WEBTOON -> Icons.Default.ViewDay
+                        },
+                        label = when (settings.readingMode) {
+                            ReadingMode.PAGE, ReadingMode.PANEL -> "Página"
+                            ReadingMode.CONTINUOUS -> "Continuo"
+                            ReadingMode.WEBTOON -> "Webtoon"
+                        },
+                        onClick = { onModeChange(nextMode) },
+                        modifier = Modifier.weight(1f)
+                    )
+                    ControlButton(
+                        icon = Icons.Default.GridView,
+                        label = "Viñeta a viñeta",
+                        selected = settings.readingMode == ReadingMode.PANEL,
+                        onClick = {
+                            onModeChange(if (settings.readingMode == ReadingMode.PANEL) ReadingMode.PAGE else ReadingMode.PANEL)
+                        },
+                        modifier = Modifier.weight(1f)
+                    )
+                    val rtl = settings.readingDirection == ReadingDirection.RIGHT_TO_LEFT
+                    ControlButton(
+                        icon = if (rtl) Icons.AutoMirrored.Filled.ArrowBack else Icons.AutoMirrored.Filled.ArrowForward,
+                        label = if (rtl) "Der. → izq." else "Izq. → der.",
+                        onClick = {
+                            onDirectionChange(if (rtl) ReadingDirection.LEFT_TO_RIGHT else ReadingDirection.RIGHT_TO_LEFT)
+                        },
+                        modifier = Modifier.weight(1f)
+                    )
+                    ControlButton(
+                        icon = Icons.Default.Settings,
+                        label = "Ajustes",
+                        onClick = onSettingsClick,
+                        modifier = Modifier.weight(1f)
+                    )
+                }
             }
         }
+    }
+}
+
+@Composable
+private fun ControlButton(
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    label: String,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    selected: Boolean = false
+) {
+    val color = if (selected) ComicVerse.Fucsia else ComicVerse.Texto
+    Column(
+        modifier = modifier
+            .clip(bevel(8.dp))
+            .clickable(role = androidx.compose.ui.semantics.Role.Button, onClick = onClick)
+            .padding(vertical = 8.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(4.dp)
+    ) {
+        Icon(icon, contentDescription = null, tint = color, modifier = Modifier.size(22.dp))
+        Text(
+            label,
+            style = MaterialTheme.typography.labelSmall,
+            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+            color = color,
+            maxLines = 1
+        )
     }
 }
 

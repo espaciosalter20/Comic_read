@@ -1,78 +1,125 @@
 package com.comicreader.app.ui.theme
 
 import android.app.Activity
-import android.os.Build
-import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.SideEffect
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.toArgb
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.text.ExperimentalTextApi
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.Font
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontVariation
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.core.view.WindowCompat
+import com.comicreader.app.R
 
-// Colores del tema
-private val PrimaryColor = Color(0xFF6750A4)
-private val SecondaryColor = Color(0xFF625B71)
-private val TertiaryColor = Color(0xFF7D5260)
-
-private val DarkColorScheme = darkColorScheme(
-    primary = Color(0xFFD0BCFF),
-    secondary = Color(0xFFCCC2DC),
-    tertiary = Color(0xFFEFB8C8),
-    background = Color(0xFF1C1B1F),
-    surface = Color(0xFF1C1B1F),
-    onPrimary = Color(0xFF381E72),
-    onSecondary = Color(0xFF332D41),
-    onTertiary = Color(0xFF492532),
-    onBackground = Color(0xFFE6E1E5),
-    onSurface = Color(0xFFE6E1E5),
+/**
+ * Identidad visual de ComicVerse: fondo casi negro, acento fucsia, morado como
+ * secundario y el degradado morado→fucsia como firma (ver [ComicVerse]).
+ */
+private val ComicVerseScheme = darkColorScheme(
+    primary = ComicVerse.Fucsia,
+    onPrimary = Color(0xFF1A0010),
+    primaryContainer = Color(0xFF3A1230),
+    onPrimaryContainer = Color(0xFFFFD9E6),
+    secondary = ComicVerse.Morado,
+    onSecondary = Color.White,
+    secondaryContainer = Color(0xFF2E2142),
+    onSecondaryContainer = ComicVerse.Texto,
+    tertiary = Color(0xFF7DF9FF),
+    onTertiary = Color(0xFF00363A),
+    background = ComicVerse.Fondo,
+    onBackground = ComicVerse.Texto,
+    surface = ComicVerse.Fondo,
+    onSurface = ComicVerse.Texto,
+    surfaceVariant = ComicVerse.Tarjeta,
+    onSurfaceVariant = ComicVerse.TextoSecundario,
+    surfaceContainerLowest = ComicVerse.Fondo,
+    surfaceContainerLow = Color(0xFF140F1C),
+    surfaceContainer = ComicVerse.Tarjeta,
+    surfaceContainerHigh = Color(0xFF221A2E),
+    surfaceContainerHighest = Color(0xFF2A2038),
+    outline = ComicVerse.Borde,
+    outlineVariant = Color(0xFF2A2038),
+    error = Color(0xFFFF6B6B),
+    onError = Color(0xFF2B0000)
 )
 
-private val LightColorScheme = lightColorScheme(
-    primary = PrimaryColor,
-    secondary = SecondaryColor,
-    tertiary = TertiaryColor,
-    background = Color(0xFFFFFBFE),
-    surface = Color(0xFFFFFBFE),
-    onPrimary = Color.White,
-    onSecondary = Color.White,
-    onTertiary = Color.White,
-    onBackground = Color(0xFF1C1B1F),
-    onSurface = Color(0xFF1C1B1F),
+/** Bangers para títulos, con carácter de cómic. */
+val Bangers = FontFamily(Font(R.font.bangers_regular))
+
+/** Inter (fuente variable) para todo lo demás. */
+@OptIn(ExperimentalTextApi::class)
+val Inter = FontFamily(
+    listOf(400, 500, 600, 700).map { w ->
+        Font(
+            R.font.inter_variable,
+            weight = FontWeight(w),
+            variationSettings = FontVariation.Settings(FontVariation.weight(w))
+        )
+    }
+)
+
+private val base = Typography()
+
+private fun TextStyle.inter() = copy(fontFamily = Inter)
+private fun TextStyle.bangers(size: Int, line: Int) = copy(
+    fontFamily = Bangers,
+    fontWeight = FontWeight.Normal,
+    fontSize = size.sp,
+    lineHeight = line.sp,
+    letterSpacing = 1.sp
+)
+
+val ComicVerseTypography = Typography(
+    displayLarge = base.displayLarge.bangers(57, 60),
+    displayMedium = base.displayMedium.bangers(45, 48),
+    displaySmall = base.displaySmall.bangers(38, 42),
+    headlineLarge = base.headlineLarge.bangers(34, 38),
+    headlineMedium = base.headlineMedium.bangers(30, 34),
+    headlineSmall = base.headlineSmall.bangers(26, 30),
+    titleLarge = base.titleLarge.bangers(26, 30),
+    titleMedium = base.titleMedium.inter().copy(fontWeight = FontWeight.SemiBold),
+    titleSmall = base.titleSmall.inter().copy(fontWeight = FontWeight.SemiBold),
+    bodyLarge = base.bodyLarge.inter(),
+    bodyMedium = base.bodyMedium.inter(),
+    bodySmall = base.bodySmall.inter(),
+    labelLarge = base.labelLarge.inter().copy(fontWeight = FontWeight.SemiBold),
+    labelMedium = base.labelMedium.inter(),
+    labelSmall = base.labelSmall.inter()
+)
+
+/** Formas con corte diagonal (esquinas biseladas, como viñetas) en toda la app. */
+val ComicVerseShapes = Shapes(
+    extraSmall = bevel(4.dp),
+    small = bevel(7.dp),
+    medium = bevel(12.dp),
+    large = bevel(16.dp),
+    extraLarge = bevel(20.dp)
 )
 
 @Composable
-fun ComicReaderTheme(
-    darkTheme: Boolean = isSystemInDarkTheme(),
-    dynamicColor: Boolean = true,
-    content: @Composable () -> Unit
-) {
-    val colorScheme = when {
-        dynamicColor && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S -> {
-            val context = LocalContext.current
-            if (darkTheme) dynamicDarkColorScheme(context) else dynamicLightColorScheme(context)
-        }
-        darkTheme -> DarkColorScheme
-        else -> LightColorScheme
-    }
-    
+fun ComicReaderTheme(content: @Composable () -> Unit) {
     val view = LocalView.current
     if (!view.isInEditMode) {
         SideEffect {
             val window = (view.context as Activity).window
-            window.statusBarColor = colorScheme.primary.toArgb()
-            WindowCompat.getInsetsController(window, view).isAppearanceLightStatusBars = !darkTheme
+            // Barras transparentes (edge-to-edge) e iconos claros sobre el fondo oscuro
+            WindowCompat.getInsetsController(window, view).apply {
+                isAppearanceLightStatusBars = false
+                isAppearanceLightNavigationBars = false
+            }
         }
     }
 
     MaterialTheme(
-        colorScheme = colorScheme,
-        typography = Typography,
+        colorScheme = ComicVerseScheme,
+        typography = ComicVerseTypography,
+        shapes = ComicVerseShapes,
         content = content
     )
 }
-
-// Tipografía
-val Typography = Typography()
