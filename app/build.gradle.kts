@@ -20,7 +20,25 @@ android {
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
 
+    // Firma de depuración fija, guardada en el repo. Sin ella, cada máquina de
+    // GitHub Actions genera una clave nueva y el APK de prueba no se puede
+    // instalar encima del anterior («certificados distintos»).
+    // Solo para APK de prueba: no es una clave de publicación.
+    signingConfigs {
+        getByName("debug") {
+            storeFile = file("debug-prueba.keystore")
+            storePassword = "android"
+            keyAlias = "androiddebugkey"
+            keyPassword = "android"
+            enableV1Signing = true
+            enableV2Signing = true
+        }
+    }
+
     buildTypes {
+        debug {
+            signingConfig = signingConfigs.getByName("debug")
+        }
         release {
             isMinifyEnabled = false
             proguardFiles(
