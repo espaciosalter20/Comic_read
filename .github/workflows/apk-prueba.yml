@@ -10,7 +10,7 @@ permissions:
 
 env:
   # Rama a compilar. Normalmente main; una rama de PR para probar antes de fusionar.
-  BUILD_REF: claude/project-thread-ffaji9
+  BUILD_REF: claude/color-script-nav
 
 jobs:
   apk:
