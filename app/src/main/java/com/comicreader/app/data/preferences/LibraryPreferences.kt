@@ -14,7 +14,9 @@ import javax.inject.Singleton
 
 /** Cómo se muestra la biblioteca. */
 enum class LibraryLayout {
-    /** Cuadrícula uniforme con portadas 2:3 (por defecto). */
+    /** «La pila»: una portada grande delante y el resto apiladas detrás (por defecto). */
+    PILE,
+    /** Cuadrícula uniforme con portadas 2:3. */
     GRID,
     /** Lista compacta con miniatura, título y progreso. */
     LIST,
@@ -31,7 +33,7 @@ class LibraryPreferences @Inject constructor(
     private val layoutKey = stringPreferencesKey("layout")
 
     val layout: Flow<LibraryLayout> = context.libraryDataStore.data.map { prefs ->
-        prefs[layoutKey]?.let { runCatching { LibraryLayout.valueOf(it) }.getOrNull() } ?: LibraryLayout.GRID
+        prefs[layoutKey]?.let { runCatching { LibraryLayout.valueOf(it) }.getOrNull() } ?: LibraryLayout.PILE
     }
 
     suspend fun setLayout(layout: LibraryLayout) {

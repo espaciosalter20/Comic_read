@@ -1,5 +1,6 @@
 package com.comicreader.app.ui.screens
 
+import com.comicreader.app.ui.theme.BevelButtonShape
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
@@ -92,7 +93,7 @@ private fun GoogleBooksKeyField(saved: String?, onSave: (String?) -> Unit) {
     if (saved != null) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text("Clave de Google Books guardada", style = MaterialTheme.typography.bodyLarge, modifier = Modifier.weight(1f))
-            OutlinedButton(onClick = { onSave(null) }) { Text("Quitar") }
+            OutlinedButton(shape = BevelButtonShape, onClick = { onSave(null) }) { Text("Quitar") }
         }
         return
     }
@@ -106,5 +107,5 @@ private fun GoogleBooksKeyField(saved: String?, onSave: (String?) -> Unit) {
         modifier = Modifier.fillMaxWidth()
     )
     Spacer(Modifier.height(8.dp))
-    Button(onClick = { onSave(key) }, enabled = key.isNotBlank()) { Text("Guardar clave") }
+    Button(shape = BevelButtonShape, onClick = { onSave(key) }, enabled = key.isNotBlank()) { Text("Guardar clave") }
 }

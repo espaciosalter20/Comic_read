@@ -1,5 +1,12 @@
 package com.comicreader.app.ui.screens
 
+import android.os.Build
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -14,15 +21,28 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.scale
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
 import com.comicreader.app.data.metadata.LookupStatus
 import com.comicreader.app.data.models.ComicFormat
+import com.comicreader.app.ui.theme.BevelButtonShape
+import com.comicreader.app.ui.theme.BevelOutlinedButton
+import com.comicreader.app.ui.theme.ComicVerse
+import com.comicreader.app.ui.theme.GradientProgressBar
+import com.comicreader.app.ui.theme.PrimaryButton
+import com.comicreader.app.ui.theme.bevel
 import com.comicreader.app.ui.viewmodels.ComicDetails
 import java.text.DateFormat
 import java.util.Date
@@ -30,7 +50,7 @@ import java.util.Locale
 
 /**
  * Capa 2 de la navegación: ficha del cómic en un bottom sheet, sin salir de la
- * biblioteca. Usa los colores de la portada (lo aplica quien la llama).
+ * biblioteca. Cabecera con la portada difuminada y un único botón relleno.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -53,105 +73,220 @@ fun ComicDetailsSheet(
     val artist = info?.penciller ?: online?.artists
     val summary = info?.summary ?: online?.summary
     var confirmDelete by remember { mutableStateOf(false) }
+    // Microanimación al marcar o desmarcar favorito
+    val heart = remember { Animatable(1f) }
+    var lastFavorite by remember { mutableStateOf(comic.isFavorite) }
+    LaunchedEffect(comic.isFavorite) {
+        if (comic.isFavorite != lastFavorite) {
+            lastFavorite = comic.isFavorite
+            heart.snapTo(1f)
+            heart.animateTo(1.35f, tween(140))
+            heart.animateTo(1f, spring(dampingRatio = 0.35f, stiffness = 500f))
+        }
+    }
+    val heartScale = heart.value
+
+    val glow = ComicVerse.glow(comic.coverSeedColor)
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
-        containerColor = MaterialTheme.colorScheme.surface
+        containerColor = ComicVerse.Fondo,
+        shape = bevel(20.dp)
     ) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
                 .verticalScroll(rememberScrollState())
-                .padding(horizontal = 20.dp)
                 .padding(bottom = 24.dp)
         ) {
-            Row(verticalAlignment = Alignment.Top) {
-                Box(
-                    modifier = Modifier
-                        .width(108.dp)
-                        .aspectRatio(2f / 3f)
-                        .clip(RoundedCornerShape(8.dp))
-                ) {
-                    if (comic.coverPath != null) {
-                        AsyncImage(
-                            model = comic.coverPath,
-                            contentDescription = null,
-                            contentScale = ContentScale.Crop,
-                            modifier = Modifier.fillMaxSize()
-                        )
-                    } else {
-                        Surface(color = MaterialTheme.colorScheme.primaryContainer, modifier = Modifier.fillMaxSize()) {}
-                    }
-                }
-                Spacer(Modifier.width(16.dp))
-                Column(Modifier.weight(1f)) {
-                    series?.let { s ->
-                        Text(
-                            listOfNotNull(s, number?.let { "#$it" }).joinToString(" "),
-                            style = MaterialTheme.typography.labelLarge,
-                            color = MaterialTheme.colorScheme.primary
-                        )
-                    }
-                    Text(
-                        title,
-                        style = MaterialTheme.typography.titleLarge,
-                        fontWeight = FontWeight.SemiBold,
-                        maxLines = 3,
-                        overflow = TextOverflow.Ellipsis
+            // Cabecera: la portada difuminada de fondo, y encima la portada nítida
+            Box(Modifier.fillMaxWidth().height(250.dp)) {
+                if (comic.coverPath != null) {
+                    AsyncImage(
+                        model = comic.coverPath,
+                        contentDescription = null,
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier
+                            .matchParentSize()
+                            .blur(28.dp)
+                            .alpha(if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) 0.7f else 0.3f)
                     )
-                    val byline = listOfNotNull(writer, artist).distinct().joinToString(" · ")
-                    if (byline.isNotEmpty()) {
-                        Text(byline, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    }
-                    Spacer(Modifier.height(8.dp))
-                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        AssistChip(onClick = {}, label = { Text(comic.format.name) })
-                        if (info?.isManga == true) AssistChip(onClick = {}, label = { Text("Manga") })
-                        if (info?.isWebtoon == true) AssistChip(onClick = {}, label = { Text("Webtoon") })
-                    }
+                } else {
+                    Box(
+                        Modifier
+                            .matchParentSize()
+                            .background(Brush.verticalGradient(listOf(glow.copy(alpha = 0.45f), Color.Transparent)))
+                    )
                 }
-            }
-
-            Spacer(Modifier.height(16.dp))
-            if (comic.totalPages > 0) {
-                val read = if (comic.format == ComicFormat.EPUB) comic.currentPage else comic.currentPage + 1
-                val fraction = read.toFloat() / comic.totalPages
-                val label = if (comic.format == ComicFormat.EPUB) "${comic.currentPage}% leído"
-                            else "Página ${comic.currentPage + 1} de ${comic.totalPages}"
-                Text(label, style = MaterialTheme.typography.labelMedium)
-                LinearProgressIndicator(
-                    progress = { fraction.coerceIn(0f, 1f) },
-                    modifier = Modifier.fillMaxWidth().padding(top = 4.dp).clip(RoundedCornerShape(2.dp))
+                Box(
+                    Modifier
+                        .matchParentSize()
+                        .background(
+                            Brush.verticalGradient(
+                                0f to ComicVerse.Fondo.copy(alpha = 0.15f),
+                                0.55f to ComicVerse.Fondo.copy(alpha = 0.55f),
+                                1f to ComicVerse.Fondo
+                            )
+                        )
                 )
-                Spacer(Modifier.height(16.dp))
+                Row(
+                    Modifier
+                        .align(Alignment.BottomStart)
+                        .padding(horizontal = 20.dp, vertical = 8.dp),
+                    verticalAlignment = Alignment.Bottom
+                ) {
+                    val coverShape = RoundedCornerShape(3.dp)
+                    Box(
+                        modifier = Modifier
+                            .width(120.dp)
+                            .aspectRatio(2f / 3f)
+                            .shadow(22.dp, coverShape, ambientColor = glow, spotColor = glow)
+                            .clip(coverShape)
+                            .background(ComicVerse.Tarjeta)
+                    ) {
+                        if (comic.coverPath != null) {
+                            AsyncImage(
+                                model = comic.coverPath,
+                                contentDescription = null,
+                                contentScale = ContentScale.Crop,
+                                modifier = Modifier.fillMaxSize()
+                            )
+                        }
+                    }
+                    Spacer(Modifier.width(16.dp))
+                    Column(Modifier.weight(1f).padding(bottom = 4.dp)) {
+                        series?.let { s ->
+                            Text(
+                                listOfNotNull(s, number?.let { "#$it" }).joinToString(" · ").uppercase(),
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.Bold,
+                                letterSpacing = 1.5.sp,
+                                color = ComicVerse.Fucsia,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                        Text(
+                            title,
+                            style = MaterialTheme.typography.headlineLarge,
+                            maxLines = 3,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        val byline = listOfNotNull(
+                            writer?.let { "Guion: $it" },
+                            artist?.takeIf { it != writer }?.let { "Dibujo: $it" }
+                        )
+                        byline.forEach {
+                            Text(
+                                it,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = ComicVerse.TextoSecundario,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
+                }
             }
 
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Button(onClick = onRead, modifier = Modifier.weight(1f)) {
-                    Icon(Icons.Default.PlayArrow, contentDescription = null)
-                    Spacer(Modifier.width(6.dp))
-                    Text(if (comic.lastReadTimestamp > 0) "Continuar" else "Leer")
+            Column(Modifier.padding(horizontal = 20.dp)) {
+            Spacer(Modifier.height(12.dp))
+            val fraction = comic.readFraction()
+            if (comic.totalPages > 0) {
+                Row(Modifier.fillMaxWidth().padding(bottom = 8.dp)) {
+                    Text(
+                        comic.readingStatus(),
+                        style = MaterialTheme.typography.labelMedium,
+                        color = ComicVerse.TextoSecundario,
+                        modifier = Modifier.weight(1f)
+                    )
+                    if (fraction > 0f) {
+                        Text(
+                            "${(fraction * 100).toInt()} %",
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.Bold,
+                            color = ComicVerse.Fucsia
+                        )
+                    }
                 }
-                FilledTonalIconButton(onClick = onToggleFavorite) {
+                GradientProgressBar(fraction)
+                Spacer(Modifier.height(18.dp))
+            }
+
+            PrimaryButton(onClick = onRead, modifier = Modifier.fillMaxWidth(), height = 52.dp) {
+                Icon(Icons.Default.PlayArrow, contentDescription = null)
+                Text(
+                    when {
+                        fraction <= 0f -> "Empezar a leer"
+                        fraction >= 1f -> "Releer"
+                        comic.format == ComicFormat.EPUB -> "Continuar"
+                        else -> "Continuar · pág. ${comic.currentPage + 1}"
+                    }
+                )
+            }
+            Spacer(Modifier.height(10.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
+                if (!details.isLoading) {
+                    BevelOutlinedButton(onClick = onSearchData, modifier = Modifier.weight(1f), height = 44.dp) {
+                        Icon(Icons.Default.Search, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Text(if (online != null) "Cambiar datos" else "Buscar datos")
+                    }
+                } else {
+                    Spacer(Modifier.weight(1f))
+                }
+                IconButton(
+                    onClick = onToggleFavorite,
+                    modifier = Modifier.border(1.5.dp, ComicVerse.Borde, BevelButtonShape).size(44.dp)
+                ) {
                     Icon(
                         if (comic.isFavorite) Icons.Default.Favorite else Icons.Default.FavoriteBorder,
-                        contentDescription = if (comic.isFavorite) "Quitar de favoritos" else "Añadir a favoritos"
+                        contentDescription = if (comic.isFavorite) "Quitar de favoritos" else "Añadir a favoritos",
+                        tint = if (comic.isFavorite) ComicVerse.Fucsia else ComicVerse.Texto,
+                        modifier = Modifier.scale(heartScale)
                     )
                 }
-                OutlinedIconButton(onClick = { confirmDelete = true }) {
-                    Icon(Icons.Default.Delete, contentDescription = "Eliminar de la biblioteca")
+                IconButton(
+                    onClick = { confirmDelete = true },
+                    modifier = Modifier.border(1.5.dp, ComicVerse.Borde, BevelButtonShape).size(44.dp)
+                ) {
+                    Icon(Icons.Default.Delete, contentDescription = "Eliminar de la biblioteca", tint = ComicVerse.Texto)
+                }
+            }
+
+            val chips = listOfNotNull(
+                (info?.genre ?: online?.genres)?.split(',')?.firstOrNull()?.trim()?.takeIf { it.isNotEmpty() },
+                comic.format.name,
+                "Manga".takeIf { info?.isManga == true },
+                "Webtoon".takeIf { info?.isWebtoon == true },
+                online?.source?.label
+            )
+            Spacer(Modifier.height(18.dp))
+            Row(
+                Modifier.horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                chips.forEach {
+                    Text(
+                        it,
+                        style = MaterialTheme.typography.labelMedium,
+                        color = ComicVerse.Texto,
+                        modifier = Modifier
+                            .clip(bevel(6.dp))
+                            .background(ComicVerse.Tarjeta)
+                            .padding(horizontal = 10.dp, vertical = 6.dp)
+                    )
                 }
             }
 
             summary?.let {
                 Spacer(Modifier.height(20.dp))
-                Text("Sinopsis", style = MaterialTheme.typography.titleSmall)
-                Spacer(Modifier.height(4.dp))
-                Text(it, style = MaterialTheme.typography.bodyMedium)
+                SectionLabel("Sinopsis")
+                Spacer(Modifier.height(6.dp))
+                Text(it, style = MaterialTheme.typography.bodyMedium, color = Color(0xFFDCD4E6))
             }
 
             Spacer(Modifier.height(20.dp))
-            Text("Detalles", style = MaterialTheme.typography.titleSmall)
+            SectionLabel("Detalles")
             Spacer(Modifier.height(4.dp))
             val dateFormat = remember { DateFormat.getDateInstance(DateFormat.MEDIUM, Locale.getDefault()) }
             val rows = listOfNotNull(
@@ -171,12 +306,16 @@ fun ComicDetailsSheet(
             )
             rows.forEach { (label, value) ->
                 Row(Modifier.fillMaxWidth().padding(vertical = 4.dp)) {
-                    Text(label, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.width(120.dp))
+                    Text(label, style = MaterialTheme.typography.bodyMedium, color = ComicVerse.TextoSecundario, modifier = Modifier.width(120.dp))
                     Text(value, style = MaterialTheme.typography.bodyMedium)
                 }
             }
             if (details.isLoading) {
-                LinearProgressIndicator(Modifier.fillMaxWidth().padding(top = 8.dp))
+                LinearProgressIndicator(
+                    Modifier.fillMaxWidth().padding(top = 8.dp),
+                    color = ComicVerse.Fucsia,
+                    trackColor = ComicVerse.Pista
+                )
             } else {
                 val note = when {
                     online != null -> "Datos de ${online.source.label}" +
@@ -190,7 +329,7 @@ fun ComicDetailsSheet(
                     Text(
                         it,
                         style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        color = ComicVerse.TextoSecundario,
                         modifier = Modifier.padding(top = 8.dp)
                     )
                 }
@@ -200,11 +339,7 @@ fun ComicDetailsSheet(
                         Text("Ver en ${online.source.label}")
                     }
                 }
-                OutlinedButton(onClick = onSearchData, modifier = Modifier.padding(top = 8.dp)) {
-                    Icon(Icons.Default.Search, contentDescription = null)
-                    Spacer(Modifier.width(6.dp))
-                    Text(if (online != null) "Cambiar datos" else "Buscar datos")
-                }
+            }
             }
         }
     }
@@ -222,6 +357,17 @@ fun ComicDetailsSheet(
             }
         )
     }
+}
+
+@Composable
+private fun SectionLabel(text: String) {
+    Text(
+        text.uppercase(),
+        style = MaterialTheme.typography.labelMedium,
+        fontWeight = FontWeight.Bold,
+        letterSpacing = 1.5.sp,
+        color = ComicVerse.TextoSecundario
+    )
 }
 
 private fun formatSize(bytes: Long): String = when {
