@@ -76,6 +76,10 @@ interface OnlineMetadataDao {
     @Query("SELECT * FROM online_metadata WHERE comicId = :comicId")
     fun observe(comicId: Long): Flow<OnlineMetadata?>
 
+    /** Todos, para buscar en la biblioteca por autor, serie o editorial. */
+    @Query("SELECT * FROM online_metadata")
+    fun observeAll(): Flow<List<OnlineMetadata>>
+
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsert(metadata: OnlineMetadata)
 

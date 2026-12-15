@@ -61,6 +61,8 @@ class MetadataRepository @Inject constructor(
 ) {
     fun observe(comicId: Long): Flow<OnlineMetadata?> = dao.observe(comicId)
 
+    fun observeAll(): Flow<List<OnlineMetadata>> = dao.observeAll()
+
     suspend fun get(comicId: Long): OnlineMetadata? = dao.get(comicId)
 
     /** Lo que se deduce del nombre del archivo, para rellenar la búsqueda. */
