@@ -41,6 +41,20 @@ interface ComicDao {
     )
     suspend fun updateEpubProgress(id: Long, locator: String, page: Int, total: Int, timestamp: Long)
 
+    /** Última lectura de toda la biblioteca: cambia cada vez que se guarda progreso. */
+    @Query("SELECT MAX(lastReadTimestamp) FROM comics")
+    fun observeLastRead(): Flow<Long?>
+
+    @Query("SELECT * FROM comics WHERE fingerprint IS NOT NULL")
+    suspend fun getWithFingerprint(): List<ComicEntity>
+
+    /** Progreso leído en otro dispositivo; la posición EPUB solo se cambia si llega una. */
+    @Query(
+        "UPDATE comics SET currentPage = :page, currentPanel = :panel, " +
+            "epubLocator = COALESCE(:epubLocator, epubLocator), lastReadTimestamp = :timestamp WHERE id = :id"
+    )
+    suspend fun applySyncedProgress(id: Long, page: Int, panel: Int, epubLocator: String?, timestamp: Long)
+
     @Query("UPDATE comics SET readingMode = :mode WHERE id = :id")
     suspend fun setReadingMode(id: Long, mode: ReadingMode?)
 

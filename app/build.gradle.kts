@@ -125,6 +125,11 @@ dependencies {
     implementation("com.squareup.retrofit2:converter-gson:2.11.0")
     implementation("com.squareup.okhttp3:okhttp:4.12.0")
 
+    // Sincronización del progreso en la carpeta oculta de Google Drive
+    implementation("com.google.android.gms:play-services-auth:21.3.0")
+    implementation("org.jetbrains.kotlinx:kotlinx-coroutines-play-services:1.9.0")
+    implementation("androidx.lifecycle:lifecycle-process:2.8.7")
+
     // DataStore para preferencias
     implementation("androidx.datastore:datastore-preferences:1.1.1")
     
