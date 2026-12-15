@@ -1,6 +1,11 @@
 package com.comicreader.app.ui.screens
 
+import android.app.Activity
 import android.graphics.BitmapFactory
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.WindowInsetsControllerCompat
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -66,6 +71,25 @@ import kotlinx.coroutines.launch
 import kotlin.math.abs
 import kotlin.math.roundToInt
 
+/**
+ * Lectura inmersiva: oculta la barra de estado (y la de navegación) mientras el
+ * lector está abierto. Deslizar desde el borde las muestra un momento; al salir
+ * del lector se restauran.
+ */
+@Composable
+private fun HideSystemBarsWhileReading() {
+    val view = LocalView.current
+    DisposableEffect(view) {
+        val window = (view.context as? Activity)?.window ?: return@DisposableEffect onDispose {}
+        val controller = WindowCompat.getInsetsController(window, view)
+        controller.systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+        controller.hide(WindowInsetsCompat.Type.systemBars())
+        onDispose {
+            controller.show(WindowInsetsCompat.Type.systemBars())
+        }
+    }
+}
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun ReaderScreen(
@@ -76,7 +100,9 @@ fun ReaderScreen(
     val readingSettings by viewModel.readingSettings.collectAsState()
     val colorScript by viewModel.colorScript.collectAsState()
     val panelSpotlight by viewModel.panelSpotlight.collectAsState()
-    
+
+    HideSystemBarsWhileReading()
+
     val state = readingState ?: return
     
     var showControls by remember { mutableStateOf(true) }
@@ -555,7 +581,7 @@ fun ReaderControls(
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .systemBarsPadding()
+            .safeDrawingPadding()
             .padding(12.dp)
     ) {
         // Barra superior flotante
