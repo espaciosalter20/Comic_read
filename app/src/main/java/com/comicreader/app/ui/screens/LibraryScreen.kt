@@ -38,7 +38,10 @@ import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
 import java.io.File
 import coil.request.ImageRequest
+import com.comicreader.app.core.library.LibrarySearch
 import com.comicreader.app.core.library.SeriesGrouper
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import com.comicreader.app.data.models.Comic
 import com.comicreader.app.data.models.ComicFormat
 import com.comicreader.app.data.preferences.LibraryLayout
@@ -81,13 +84,22 @@ fun LibraryScreen(
     viewModel: ComicReaderViewModel,
     metadataViewModel: MetadataViewModel,
     onNavigateToReader: () -> Unit,
-    onOpenSettings: () -> Unit
+    onOpenSettings: () -> Unit,
+    /** Lo escrito en la píldora de búsqueda de la barra inferior. */
+    query: String = "",
+    onClearSearch: () -> Unit = {}
 ) {
     val libraryState by viewModel.libraryState.collectAsState()
     val details by viewModel.details.collectAsState()
     val search by metadataViewModel.search.collectAsState()
     val metronUser by metadataViewModel.metronUser.collectAsState()
     var filter by rememberSaveable { mutableStateOf(LibraryFilter.ALL) }
+    val searchIndex by viewModel.searchIndex.collectAsState()
+    // Lupa de la barra inferior: busca en toda la biblioteca, sin importar la pestaña ni el filtro
+    val searching = query.isNotBlank()
+    val hits by produceState(emptyList<LibrarySearch.Hit<Comic>>(), searchIndex, query) {
+        value = withContext(Dispatchers.Default) { LibrarySearch.search(searchIndex, query) { it.title } }
+    }
     val importProgress by viewModel.importProgress.collectAsState()
 
     // Modo selección: marcar títulos para quitarlos de la biblioteca
@@ -185,6 +197,8 @@ fun LibraryScreen(
                 Column {
                     LibraryHeader(
                         count = libraryState.countIn(libraryState.section),
+                        query = query,
+                        resultCount = hits.size,
                         section = libraryState.section,
                         sectionCounts = LibrarySection.entries.associateWith(libraryState::countIn),
                         onSection = viewModel::setLibrarySection,
@@ -214,7 +228,16 @@ fun LibraryScreen(
         val comics = remember(libraryState.comics, filter, section) {
             libraryState.comics.filter { section.matches(it.format) && filter.matches(it) }
         }
-        if (selecting) {
+        if (searching && !selecting) {
+            SearchResults(
+                hits = hits,
+                query = query,
+                onOpen = { viewModel.openComic(it) },
+                onDetails = viewModel::showDetails,
+                onClear = onClearSearch,
+                modifier = Modifier.padding(paddingValues).fillMaxSize()
+            )
+        } else if (selecting) {
             SelectionList(
                 comics = selectable,
                 selected = selected,
@@ -326,6 +349,8 @@ private fun SeriesPiles(
 @Composable
 private fun LibraryHeader(
     count: Int,
+    query: String,
+    resultCount: Int,
     section: LibrarySection,
     sectionCounts: Map<LibrarySection, Int>,
     onSection: (LibrarySection) -> Unit,
@@ -356,7 +381,17 @@ private fun LibraryHeader(
         Row(verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
                 SingleLineTitle("Biblioteca", style = MaterialTheme.typography.displaySmall)
-                if (showFilters) {
+                if (showFilters && query.isNotBlank()) {
+                    Text(
+                        when (resultCount) {
+                            0 -> "Sin resultados"
+                            1 -> "1 resultado en toda la biblioteca"
+                            else -> "$resultCount resultados en toda la biblioteca"
+                        },
+                        style = MaterialTheme.typography.labelMedium,
+                        color = ComicVerse.TextoSecundario
+                    )
+                } else if (showFilters) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Text(
                             "$count ${section.noun(plural = count != 1)}",
@@ -390,7 +425,7 @@ private fun LibraryHeader(
                 onOpenSettings = onOpenSettings
             )
         }
-        if (showFilters) {
+        if (showFilters && query.isBlank()) {
             SectionTabs(
                 current = section,
                 counts = sectionCounts,
@@ -741,7 +776,9 @@ private const val COVER_ASPECT = 2f / 3f
 fun ComicListItem(
     comic: Comic,
     onClick: () -> Unit,
-    onDetails: () -> Unit = {}
+    onDetails: () -> Unit = {},
+    /** Línea extra bajo el título; en la búsqueda dice dónde coincidió. */
+    note: String? = null
 ) {
     ListItem(
         modifier = Modifier.combinedClickable(onClick = onClick, onLongClick = onDetails),
@@ -776,6 +813,16 @@ fun ComicListItem(
         },
         supportingContent = {
             Column {
+                note?.let {
+                    Text(
+                        it,
+                        style = MaterialTheme.typography.labelMedium,
+                        color = ComicVerse.Fucsia,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.padding(bottom = 2.dp)
+                    )
+                }
                 Text(
                     if (comic.totalPages > 0 && comic.currentPage > 0)
                         "${comic.format.name} · ${comic.currentPage + 1}/${comic.totalPages}"
