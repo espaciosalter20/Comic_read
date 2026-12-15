@@ -68,6 +68,21 @@ interface ComicDao {
     @Query("UPDATE comics SET filePath = :filePath WHERE id = :id")
     suspend fun updateFilePath(id: Long, filePath: String)
 
+    @Query(
+        "UPDATE comics SET filePath = :filePath, folder = :folder, fileSize = :size, " +
+            "fingerprint = :fingerprint WHERE id = :id"
+    )
+    suspend fun updateLocation(id: Long, filePath: String, folder: String?, size: Long, fingerprint: String?)
+
+    @Query("UPDATE comics SET fileSize = :size, fingerprint = :fingerprint WHERE id = :id")
+    suspend fun updateFingerprint(id: Long, size: Long, fingerprint: String)
+
+    @Query("SELECT * FROM comics WHERE fingerprint IS NULL")
+    suspend fun getWithoutFingerprint(): List<ComicEntity>
+
+    @Query("SELECT * FROM comics")
+    suspend fun getAll(): List<ComicEntity>
+
     @Query("SELECT * FROM comics WHERE filePath LIKE :prefix || '%'")
     suspend fun getUnderPath(prefix: String): List<ComicEntity>
 

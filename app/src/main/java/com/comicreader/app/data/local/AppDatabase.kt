@@ -11,7 +11,7 @@ import com.comicreader.app.data.metadata.SeriesAliasDao
 
 @Database(
     entities = [ComicEntity::class, OnlineMetadata::class, ExcludedFile::class, SeriesAlias::class],
-    version = 9,
+    version = 10,
     exportSchema = true
 )
 abstract class AppDatabase : RoomDatabase() {
@@ -81,6 +81,14 @@ abstract class AppDatabase : RoomDatabase() {
                         "`source` TEXT NOT NULL, `remoteSeriesId` INTEGER, `remoteName` TEXT NOT NULL, " +
                         "`updatedAt` INTEGER NOT NULL, PRIMARY KEY(`seriesKey`, `source`))"
                 )
+            }
+        }
+
+        /** v10: tamaño y huella de cada archivo, para encontrarlo si se mueve. */
+        val MIGRATION_9_10 = object : Migration(9, 10) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE `comics` ADD COLUMN `fileSize` INTEGER")
+                db.execSQL("ALTER TABLE `comics` ADD COLUMN `fingerprint` TEXT")
             }
         }
 

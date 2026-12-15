@@ -73,6 +73,7 @@ class ComicReaderViewModel @Inject constructor(
             comics = visible,
             isLoading = false,
             internalCopies = comics.count(repository::isInternalCopy),
+            missingCount = comics.count { it.isMissing },
             section = section,
             ebookCount = visible.count { it.format.isEbook },
             searchQuery = query,
@@ -123,6 +124,13 @@ class ComicReaderViewModel @Inject constructor(
     init {
         // Portadas guardadas antes de que existiera el color por portada
         viewModelScope.launch { repository.backfillCoverColors() }
+        // Huella de los títulos guardados antes de la v10 (para encontrarlos si se mueven)
+        viewModelScope.launch {
+            repository.backfillFingerprints()
+            // Si al abrir la app hay títulos que no están en su sitio, se buscan una vez en silencio
+            val state = libraryState.first { !it.isLoading }
+            if (state.missingCount > 0 && repository.hasAllFilesAccess()) importer.relocateMissing(quiet = true)
+        }
         // Cómics que aún no se han buscado en Metron/AniList
         metadataSyncer.syncPending()
         
@@ -199,6 +207,35 @@ class ComicReaderViewModel @Inject constructor(
     fun freeInternalCopies() = importer.freeInternalCopies()
     
     fun cancelImport() = importer.cancel()
+
+    // ---- Archivos movidos ----
+
+    private val _missingComic = MutableStateFlow<Comic?>(null)
+    /** Título que se intentó abrir y cuyo archivo no está en su sitio. */
+    val missingComic: StateFlow<Comic?> = _missingComic.asStateFlow()
+
+    fun dismissMissing() {
+        _missingComic.value = null
+    }
+
+    /** Busca en todo el teléfono los títulos que se movieron. */
+    fun relocateMissing() {
+        _missingComic.value = null
+        importer.relocateMissing()
+    }
+
+    /** Vincula el título perdido con el archivo elegido a mano y lo abre. */
+    fun relinkMissing(comic: Comic, uri: Uri) {
+        _missingComic.value = null
+        viewModelScope.launch {
+            repository.relinkFromUri(comic.id, uri)
+                .onSuccess { relinked ->
+                    _uiEvents.emit(UiEvent.ShowMessage("«${comic.title}» vuelve a estar en la biblioteca"))
+                    openComic(relinked.copy(isMissing = false))
+                }
+                .onFailure { _uiEvents.emit(UiEvent.ShowError(it.message ?: "No se pudo vincular el archivo")) }
+        }
+    }
     
     fun toggleFavorite(comic: Comic) {
         viewModelScope.launch { repository.setFavorite(comic.id, !comic.isFavorite) }
@@ -268,7 +305,8 @@ class ComicReaderViewModel @Inject constructor(
         openJob = viewModelScope.launch {
             val file = File(comic.filePath)
             if (!file.exists()) {
-                _uiEvents.emit(UiEvent.ShowError("El archivo ya no existe: ${file.name}"))
+                // Se movió, se renombró o la SD no está: se ofrece buscarlo o elegirlo
+                _missingComic.value = comic.copy(isMissing = true)
                 return@launch
             }
             
@@ -606,6 +644,8 @@ data class LibraryState(
     val masonryAvailable: Boolean = false,
     /** Títulos que aún se leen desde una copia guardada en la app. */
     val internalCopies: Int = 0,
+    /** Títulos cuyo archivo no está donde se guardó. */
+    val missingCount: Int = 0,
     /** Sección elegida: cómics, ebooks o todo. */
     val section: LibrarySection = LibrarySection.COMICS,
     /** Cuántos títulos de toda la biblioteca son ebooks (PDF/EPUB). */

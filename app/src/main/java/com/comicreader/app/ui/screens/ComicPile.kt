@@ -354,6 +354,7 @@ private fun PileCover(comic: Comic, glow: Color) {
                 )
             }
         }
+        MissingOverlay(comic)
     }
 }
 

@@ -22,7 +22,9 @@ data class Comic(
     val readingDirection: ReadingDirection? = null,
     val coverSeedColor: Int? = null,
     /** Carpeta del archivo (para agrupar por serie); null si no se conoce. */
-    val folder: String? = null
+    val folder: String? = null,
+    /** true si el archivo ya no está en [filePath] (movido, renombrado o SD sin montar). */
+    val isMissing: Boolean = false
 )
 
 /**

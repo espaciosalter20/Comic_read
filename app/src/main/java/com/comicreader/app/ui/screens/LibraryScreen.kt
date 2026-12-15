@@ -66,7 +66,7 @@ private enum class LibraryFilter(val label: String) {
     }
 }
 
-private val SUPPORTED_MIME_TYPES = arrayOf(
+internal val SUPPORTED_MIME_TYPES = arrayOf(
     "application/pdf",
     "application/epub+zip",
     "application/x-cbr",
@@ -148,6 +148,10 @@ fun LibraryScreen(
     val openDownloads = { withFileAccess { granted -> if (granted) viewModel.importDownloads() } }
     val freeCopies = { withFileAccess { granted -> if (granted) viewModel.freeInternalCopies() } }
 
+    // Títulos cuyo archivo se movió: buscarlo, elegirlo a mano o quitarlo
+    val searchMoved = { withFileAccess { granted -> if (granted) viewModel.relocateMissing() } }
+    MissingComicPrompt(viewModel)
+
     if (confirmRemove) {
         RemoveTitlesDialog(
             count = selected.size,
@@ -196,6 +200,8 @@ fun LibraryScreen(
                         onSelect = { selecting = true },
                         internalCopies = libraryState.internalCopies,
                         onFreeCopies = freeCopies,
+                        missingCount = libraryState.missingCount,
+                        onSearchMoved = searchMoved,
                         onClearCache = viewModel::clearCache,
                         onOpenSettings = onOpenSettings
                     )
@@ -335,6 +341,8 @@ private fun LibraryHeader(
     onSelect: () -> Unit,
     internalCopies: Int,
     onFreeCopies: () -> Unit,
+    missingCount: Int,
+    onSearchMoved: () -> Unit,
     onClearCache: () -> Unit,
     onOpenSettings: () -> Unit
 ) {
@@ -349,11 +357,21 @@ private fun LibraryHeader(
             Column(Modifier.weight(1f)) {
                 SingleLineTitle("Biblioteca", style = MaterialTheme.typography.displaySmall)
                 if (showFilters) {
-                    Text(
-                        "$count ${section.noun(plural = count != 1)}",
-                        style = MaterialTheme.typography.labelMedium,
-                        color = ComicVerse.TextoSecundario
-                    )
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(
+                            "$count ${section.noun(plural = count != 1)}",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = ComicVerse.TextoSecundario
+                        )
+                        if (missingCount > 0) {
+                            Text(
+                                " · $missingCount no encontrado${if (missingCount == 1) "" else "s"}",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = ComicVerse.Fucsia,
+                                modifier = Modifier.clickable(onClick = onSearchMoved)
+                            )
+                        }
+                    }
                 }
             }
             AddMenu(onAddFiles = onAddFiles, onAddFolder = onAddFolder, onAddDownloads = onAddDownloads)
@@ -366,6 +384,8 @@ private fun LibraryHeader(
                 onSelect = onSelect,
                 internalCopies = internalCopies,
                 onFreeCopies = onFreeCopies,
+                missingCount = missingCount,
+                onSearchMoved = onSearchMoved,
                 onClearCache = onClearCache,
                 onOpenSettings = onOpenSettings
             )
@@ -512,6 +532,8 @@ private fun OverflowMenu(
     onSelect: () -> Unit,
     internalCopies: Int,
     onFreeCopies: () -> Unit,
+    missingCount: Int,
+    onSearchMoved: () -> Unit,
     onClearCache: () -> Unit,
     onOpenSettings: () -> Unit
 ) {
@@ -533,6 +555,13 @@ private fun OverflowMenu(
                     text = { Text("Liberar copias internas ($internalCopies)") },
                     leadingIcon = { Icon(Icons.Default.CleaningServices, contentDescription = null) },
                     onClick = { onFreeCopies(); expanded = false }
+                )
+            }
+            if (missingCount > 0) {
+                DropdownMenuItem(
+                    text = { Text("Buscar títulos movidos ($missingCount)") },
+                    leadingIcon = { Icon(Icons.Default.ManageSearch, contentDescription = null) },
+                    onClick = { onSearchMoved(); expanded = false }
                 )
             }
             if (masonryAvailable) {
@@ -682,6 +711,7 @@ fun ComicCard(
                         .size(20.dp)
                 )
             }
+            MissingOverlay(comic)
         }
 
         val fraction = comic.readFraction()
@@ -738,6 +768,7 @@ fun ComicListItem(
                         tint = ComicVerse.Fucsia
                     )
                 }
+                MissingOverlay(comic, compact = true)
             }
         },
         headlineContent = {
