@@ -117,11 +117,13 @@ fun ComicPile(
     comics: List<Comic>,
     onRead: (Comic) -> Unit,
     onDetails: (Comic) -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    /** Cómic que queda delante al abrir la pila; null = el primero. */
+    startId: Long? = null
 ) {
     val n = comics.size
     if (n == 0) return
-    var activeId by rememberSaveable { mutableStateOf<Long?>(null) }
+    var activeId by rememberSaveable { mutableStateOf(startId) }
     val active = comics.indexOfFirst { it.id == activeId }.let { if (it < 0) 0 else it }
     var dir by remember { mutableIntStateOf(1) } // 1 = siguiente, -1 = anterior
     var step by remember { mutableIntStateOf(0) }

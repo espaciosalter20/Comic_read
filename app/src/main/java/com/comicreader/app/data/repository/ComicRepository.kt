@@ -47,7 +47,13 @@ class ComicRepository @Inject constructor(
             SortOrder.DATE_ADDED -> dao.observeByDateAdded()
             SortOrder.LAST_READ -> dao.observeByLastRead()
         }
-        return source.map { list -> list.map { it.toModel() } }
+        return source.map { list ->
+            list.map { e ->
+                // Títulos anteriores a la v8: la carpeta sale de la ruta si no es una copia interna
+                val folder = e.folder ?: File(e.filePath).parentFile?.takeIf { it != libraryDir }?.name
+                e.toModel().copy(folder = folder)
+            }
+        }
     }
 
     suspend fun getComic(id: Long): Comic? = dao.getById(id)?.toModel()
@@ -117,7 +123,7 @@ class ComicRepository @Inject constructor(
         if (target.exists()) {
             val known = dao.getByPath(target.absolutePath)
             return@withContext if (known != null) ImportOutcome.AlreadyThere(known.toModel())
-            else ImportOutcome.Added(registerFile(target, format, title))
+            else ImportOutcome.Added(registerFile(target, format, title, folderName))
         }
 
         // Se copia a un temporal para no dejar archivos a medias si falla
@@ -129,7 +135,7 @@ class ComicRepository @Inject constructor(
         } finally {
             partial.delete()
         }
-        ImportOutcome.Added(registerFile(target, format, title))
+        ImportOutcome.Added(registerFile(target, format, title, folderName))
     }
 
     /**
@@ -151,7 +157,7 @@ class ComicRepository @Inject constructor(
                 return@withContext ImportOutcome.AlreadyThere(copy.toModel().copy(filePath = file.absolutePath))
             }
             val title = titleFor(file.nameWithoutExtension, folderName)
-            ImportOutcome.Added(registerFile(file, format, title))
+            ImportOutcome.Added(registerFile(file, format, title, file.parentFile?.name))
         }
 
     /** Título guardado como copia interna con ese nombre y tamaño, si lo hay. */
@@ -257,13 +263,15 @@ class ComicRepository @Inject constructor(
     suspend fun registerFile(
         file: File,
         format: ComicFormat,
-        title: String = file.nameWithoutExtension
+        title: String = file.nameWithoutExtension,
+        folder: String? = file.parentFile?.takeIf { it != libraryDir }?.name
     ): Comic = withContext(Dispatchers.IO) {
         dao.getByPath(file.absolutePath)?.let { return@withContext it.toModel() }
         val entity = ComicEntity(
             title = title,
             filePath = file.absolutePath,
-            format = format
+            format = format,
+            folder = folder
         )
         val id = dao.insert(entity)
         (dao.getById(id) ?: dao.getByPath(file.absolutePath))?.toModel()
