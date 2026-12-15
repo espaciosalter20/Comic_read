@@ -22,6 +22,8 @@ import com.comicreader.app.data.preferences.LibraryLayout
 import com.comicreader.app.data.preferences.LibraryPreferences
 import com.comicreader.app.data.preferences.AppPreferences
 import com.comicreader.app.data.repository.ComicRepository
+import com.comicreader.app.data.repository.ImportProgress
+import com.comicreader.app.data.repository.LibraryImporter
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.FlowPreview
@@ -44,7 +46,8 @@ class ComicReaderViewModel @Inject constructor(
     private val libraryPreferences: LibraryPreferences,
     private val appPreferences: AppPreferences,
     private val metadataRepository: MetadataRepository,
-    private val metadataSyncer: MetadataSyncer
+    private val metadataSyncer: MetadataSyncer,
+    private val importer: LibraryImporter
 ) : ViewModel() {
     
     private val sortOrder = MutableStateFlow(SortOrder.LAST_READ)
@@ -65,6 +68,7 @@ class ComicReaderViewModel @Inject constructor(
             comics = if (query.isBlank()) comics
                      else comics.filter { it.title.contains(query, ignoreCase = true) },
             isLoading = false,
+            internalCopies = comics.count(repository::isInternalCopy),
             searchQuery = query,
             sortOrder = order
         )
@@ -101,6 +105,11 @@ class ComicReaderViewModel @Inject constructor(
         viewModelScope.launch { repository.backfillCoverColors() }
         // Cómics que aún no se han buscado en Metron/AniList
         metadataSyncer.syncPending()
+        
+        // Resumen de cada importación de carpeta o de varios archivos
+        viewModelScope.launch {
+            importer.messages.collect { _uiEvents.emit(UiEvent.ShowMessage(it)) }
+        }
         
         // Guarda el progreso de lectura (página y panel) mientras se lee
         viewModelScope.launch {
@@ -139,6 +148,29 @@ class ComicReaderViewModel @Inject constructor(
                 .onFailure { _uiEvents.emit(UiEvent.ShowError(it.message ?: "No se pudo importar")) }
         }
     }
+    
+    /** Avance de la importación en bloque en curso, o null. */
+    val importProgress: StateFlow<ImportProgress?> = importer.progress
+    
+    /** Importa una carpeta con todas sus subcarpetas. */
+    fun importFolder(treeUri: Uri) = importer.importTree(treeUri)
+    
+    /** Importa varios archivos elegidos a la vez. */
+    fun importFiles(uris: List<Uri>) {
+        when (uris.size) {
+            0 -> Unit
+            1 -> importAndOpen(uris.first())
+            else -> importer.importDocuments(uris)
+        }
+    }
+    
+    /** Importa Descargas (requiere acceso a todos los archivos). */
+    fun importDownloads() = importer.importDownloads()
+    
+    /** Cambia las copias internas por sus originales y libera ese espacio. */
+    fun freeInternalCopies() = importer.freeInternalCopies()
+    
+    fun cancelImport() = importer.cancel()
     
     fun toggleFavorite(comic: Comic) {
         viewModelScope.launch { repository.setFavorite(comic.id, !comic.isFavorite) }
@@ -180,9 +212,24 @@ class ComicReaderViewModel @Inject constructor(
         _details.value = null
     }
     
-    fun deleteComic(comic: Comic) {
+    /** Quita el título de la biblioteca (el archivo original no se borra). */
+    fun removeComic(comic: Comic) {
         if (_details.value?.comic?.id == comic.id) _details.value = null
-        viewModelScope.launch { repository.delete(comic) }
+        viewModelScope.launch { repository.remove(comic) }
+    }
+    
+    /** Quita varios títulos de una vez. */
+    fun removeComics(ids: Set<Long>) {
+        val toRemove = libraryState.value.comics.filter { it.id in ids }
+        viewModelScope.launch {
+            toRemove.forEach { repository.remove(it) }
+            _uiEvents.emit(
+                UiEvent.ShowMessage(
+                    if (toRemove.size == 1) "1 título quitado de la biblioteca"
+                    else "${toRemove.size} títulos quitados de la biblioteca"
+                )
+            )
+        }
     }
     
     /**
@@ -516,7 +563,9 @@ data class LibraryState(
     val searchQuery: String = "",
     val sortOrder: SortOrder = SortOrder.TITLE,
     val layout: LibraryLayout = LibraryLayout.PILE,
-    val masonryAvailable: Boolean = false
+    val masonryAvailable: Boolean = false,
+    /** Títulos que aún se leen desde una copia guardada en la app. */
+    val internalCopies: Int = 0
 )
 
 enum class SortOrder {

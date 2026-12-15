@@ -1,6 +1,7 @@
 package com.comicreader.app.ui.screens
 
 import android.net.Uri
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.ExperimentalFoundationApi
@@ -82,6 +83,15 @@ fun LibraryScreen(
     val search by metadataViewModel.search.collectAsState()
     val metronUser by metadataViewModel.metronUser.collectAsState()
     var filter by rememberSaveable { mutableStateOf(LibraryFilter.ALL) }
+    val importProgress by viewModel.importProgress.collectAsState()
+
+    // Modo selección: marcar títulos para quitarlos de la biblioteca
+    var selecting by rememberSaveable { mutableStateOf(false) }
+    var selected by rememberSaveable { mutableStateOf(setOf<Long>()) }
+    var formatFilter by rememberSaveable { mutableStateOf(FormatFilter.ALL) }
+    var confirmRemove by remember { mutableStateOf(false) }
+    val exitSelection = { selecting = false; selected = emptySet() }
+    BackHandler(enabled = selecting) { exitSelection() }
 
     details?.let { d ->
         // Capa 2: la ficha se abre sobre la biblioteca
@@ -93,7 +103,7 @@ fun LibraryScreen(
                 viewModel.openComic(d.comic)
             },
             onToggleFavorite = { viewModel.toggleFavorite(d.comic) },
-            onDelete = { viewModel.deleteComic(d.comic) },
+            onDelete = { viewModel.removeComic(d.comic) },
             onSearchData = { metadataViewModel.openSearch(d.comic) }
         )
     }
@@ -110,37 +120,89 @@ fun LibraryScreen(
         )
     }
     
-    // Selector de archivos
+    // Selector de archivos: uno se abre al instante; varios se importan en bloque
     val filePickerLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.OpenDocument()
-    ) { uri: Uri? ->
-        // La importación (copia a la biblioteca interna + registro en Room) la hace
-        // el ViewModel, que navega al lector cuando el cómic está listo.
-        uri?.let { viewModel.importAndOpen(it) }
+        contract = ActivityResultContracts.OpenMultipleDocuments()
+    ) { uris: List<Uri> -> viewModel.importFiles(uris) }
+    // Con acceso a todos los archivos se leen desde su sitio; sin él, se copian
+    val withFileAccess = rememberAllFilesAccess()
+    val openFile = { withFileAccess { filePickerLauncher.launch(SUPPORTED_MIME_TYPES) } }
+
+    // Selector de carpetas: importa la carpeta y todas sus subcarpetas
+    val folderPickerLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocumentTree()
+    ) { uri: Uri? -> uri?.let { viewModel.importFolder(it) } }
+    val openFolder = { withFileAccess { folderPickerLauncher.launch(null) } }
+
+    // Descargas: el selector no la permite, se lee con acceso a todos los archivos
+    val openDownloads = { withFileAccess { granted -> if (granted) viewModel.importDownloads() } }
+    val freeCopies = { withFileAccess { granted -> if (granted) viewModel.freeInternalCopies() } }
+
+    if (confirmRemove) {
+        RemoveTitlesDialog(
+            count = selected.size,
+            onConfirm = {
+                viewModel.removeComics(selected)
+                confirmRemove = false
+                exitSelection()
+            },
+            onDismiss = { confirmRemove = false }
+        )
     }
-    val openFile = { filePickerLauncher.launch(SUPPORTED_MIME_TYPES) }
+    val selectable = remember(libraryState.comics, formatFilter) { libraryState.comics.filter(formatFilter::matches) }
 
     Scaffold(
         containerColor = ComicVerse.Fondo,
         topBar = {
-            LibraryHeader(
-                count = libraryState.comics.size,
-                layout = libraryState.layout,
-                masonryAvailable = libraryState.masonryAvailable,
-                filter = filter,
-                showFilters = libraryState.comics.isNotEmpty(),
-                onFilter = { filter = it },
-                onLayout = viewModel::setLibraryLayout,
-                onAdd = openFile,
-                onClearCache = viewModel::clearCache,
-                onOpenSettings = onOpenSettings
-            )
+            if (selecting) {
+                val visibleIds = selectable.map { it.id }.toSet()
+                val allSelected = visibleIds.isNotEmpty() && selected.containsAll(visibleIds)
+                SelectionHeader(
+                    selectedCount = selected.size,
+                    visibleCount = visibleIds.size,
+                    allVisibleSelected = allSelected,
+                    formatFilter = formatFilter,
+                    onFormatFilter = { formatFilter = it },
+                    onToggleAll = { selected = if (allSelected) selected - visibleIds else selected + visibleIds },
+                    onRemove = { confirmRemove = true },
+                    onClose = exitSelection
+                )
+            } else {
+                Column {
+                    LibraryHeader(
+                        count = libraryState.comics.size,
+                        layout = libraryState.layout,
+                        masonryAvailable = libraryState.masonryAvailable,
+                        filter = filter,
+                        showFilters = libraryState.comics.isNotEmpty(),
+                        onFilter = { filter = it },
+                        onLayout = viewModel::setLibraryLayout,
+                        onAddFiles = openFile,
+                        onAddFolder = openFolder,
+                        onAddDownloads = openDownloads,
+                        onSelect = { selecting = true },
+                        internalCopies = libraryState.internalCopies,
+                        onFreeCopies = freeCopies,
+                        onClearCache = viewModel::clearCache,
+                        onOpenSettings = onOpenSettings
+                    )
+                    importProgress?.let { ImportProgressBar(it, onCancel = viewModel::cancelImport) }
+                }
+            }
         }
     ) { paddingValues ->
         val comics = remember(libraryState.comics, filter) { libraryState.comics.filter(filter::matches) }
-        if (libraryState.comics.isEmpty()) {
+        if (selecting) {
+            SelectionList(
+                comics = selectable,
+                selected = selected,
+                onToggle = { c -> selected = if (c.id in selected) selected - c.id else selected + c.id },
+                modifier = Modifier.padding(paddingValues).fillMaxSize()
+            )
+        } else if (libraryState.comics.isEmpty()) {
             EmptyLibraryView(
                 onOpenFile = openFile,
+                onOpenFolder = openFolder,
                 modifier = Modifier.padding(paddingValues)
             )
         } else if (comics.isEmpty()) {
@@ -207,7 +269,12 @@ private fun LibraryHeader(
     showFilters: Boolean,
     onFilter: (LibraryFilter) -> Unit,
     onLayout: (LibraryLayout) -> Unit,
-    onAdd: () -> Unit,
+    onAddFiles: () -> Unit,
+    onAddFolder: () -> Unit,
+    onAddDownloads: () -> Unit,
+    onSelect: () -> Unit,
+    internalCopies: Int,
+    onFreeCopies: () -> Unit,
     onClearCache: () -> Unit,
     onOpenSettings: () -> Unit
 ) {
@@ -229,14 +296,16 @@ private fun LibraryHeader(
                     )
                 }
             }
-            IconButton(onClick = onAdd) {
-                Icon(Icons.Default.Add, contentDescription = "Añadir cómic")
-            }
+            AddMenu(onAddFiles = onAddFiles, onAddFolder = onAddFolder, onAddDownloads = onAddDownloads)
             LayoutSwitch(current = layout, onSelect = onLayout)
             OverflowMenu(
                 current = layout,
                 masonryAvailable = masonryAvailable,
+                canSelect = count > 0,
                 onLayout = onLayout,
+                onSelect = onSelect,
+                internalCopies = internalCopies,
+                onFreeCopies = onFreeCopies,
                 onClearCache = onClearCache,
                 onOpenSettings = onOpenSettings
             )
@@ -314,7 +383,11 @@ private fun LayoutSwitch(current: LibraryLayout, onSelect: (LibraryLayout) -> Un
 private fun OverflowMenu(
     current: LibraryLayout,
     masonryAvailable: Boolean,
+    canSelect: Boolean,
     onLayout: (LibraryLayout) -> Unit,
+    onSelect: () -> Unit,
+    internalCopies: Int,
+    onFreeCopies: () -> Unit,
     onClearCache: () -> Unit,
     onOpenSettings: () -> Unit
 ) {
@@ -324,6 +397,20 @@ private fun OverflowMenu(
             Icon(Icons.Default.MoreVert, contentDescription = "Más opciones")
         }
         DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
+            if (canSelect) {
+                DropdownMenuItem(
+                    text = { Text("Seleccionar y quitar títulos") },
+                    leadingIcon = { Icon(Icons.Default.Checklist, contentDescription = null) },
+                    onClick = { onSelect(); expanded = false }
+                )
+            }
+            if (internalCopies > 0) {
+                DropdownMenuItem(
+                    text = { Text("Liberar copias internas ($internalCopies)") },
+                    leadingIcon = { Icon(Icons.Default.CleaningServices, contentDescription = null) },
+                    onClick = { onFreeCopies(); expanded = false }
+                )
+            }
             if (masonryAvailable) {
                 DropdownMenuItem(
                     text = { Text("Mosaico (tamaños reales)") },
@@ -346,6 +433,7 @@ private fun OverflowMenu(
 @Composable
 fun EmptyLibraryView(
     onOpenFile: () -> Unit,
+    onOpenFolder: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     Box(
@@ -369,17 +457,14 @@ fun EmptyLibraryView(
             )
             
             Text(
-                "Abre un archivo para comenzar a leer",
+                "Abre archivos o agrega una carpeta para comenzar a leer",
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f)
             )
             
             Spacer(modifier = Modifier.height(8.dp))
             
-            PrimaryButton(onClick = onOpenFile) {
-                Icon(Icons.Default.FolderOpen, contentDescription = null)
-                Text("Abrir archivo")
-            }
+            EmptyLibraryActions(onAddFiles = onOpenFile, onAddFolder = onOpenFolder)
             
             Spacer(modifier = Modifier.height(24.dp))
             

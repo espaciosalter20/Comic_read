@@ -12,10 +12,10 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.FavoriteBorder
 import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.RemoveCircleOutline
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -249,7 +249,7 @@ fun ComicDetailsSheet(
                     onClick = { confirmDelete = true },
                     modifier = Modifier.border(1.5.dp, ComicVerse.Borde, BevelButtonShape).size(44.dp)
                 ) {
-                    Icon(Icons.Default.Delete, contentDescription = "Eliminar de la biblioteca", tint = ComicVerse.Texto)
+                    Icon(Icons.Default.RemoveCircleOutline, contentDescription = "Quitar de la biblioteca", tint = ComicVerse.Texto)
                 }
             }
 
@@ -347,10 +347,10 @@ fun ComicDetailsSheet(
     if (confirmDelete) {
         AlertDialog(
             onDismissRequest = { confirmDelete = false },
-            title = { Text("¿Eliminar de la biblioteca?") },
-            text = { Text("Se borrará la copia de \"${comic.title}\" guardada en la app y su progreso.") },
+            title = { Text("¿Quitar de la biblioteca?") },
+            text = { Text("Se quita \"${comic.title}\" de la biblioteca junto con su progreso. El archivo original no se borra.") },
             confirmButton = {
-                TextButton(onClick = { confirmDelete = false; onDelete() }) { Text("Eliminar") }
+                TextButton(onClick = { confirmDelete = false; onDelete() }) { Text("Quitar") }
             },
             dismissButton = {
                 TextButton(onClick = { confirmDelete = false }) { Text("Cancelar") }
