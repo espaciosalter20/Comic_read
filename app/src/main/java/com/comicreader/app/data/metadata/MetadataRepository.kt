@@ -7,6 +7,8 @@ import com.comicreader.app.core.metadata.Isbn
 import com.comicreader.app.core.metadata.FilenameParser
 import com.comicreader.app.core.metadata.MatchScorer
 import com.comicreader.app.core.metadata.ParsedName
+import com.comicreader.app.core.metadata.SpanishTitles
+import com.comicreader.app.core.library.SeriesGrouper
 import com.comicreader.app.core.readingmode.ComicInfo
 import com.comicreader.app.data.models.Comic
 import com.comicreader.app.data.models.ReadingDirection
@@ -48,7 +50,8 @@ class MetadataRepository @Inject constructor(
     private val credentials: CredentialStore,
     private val dao: OnlineMetadataDao,
     private val openLibrary: OpenLibraryApi,
-    private val googleBooks: GoogleBooksApi
+    private val googleBooks: GoogleBooksApi,
+    private val aliases: SeriesAliasDao
 ) {
     fun observe(comicId: Long): Flow<OnlineMetadata?> = dao.observe(comicId)
 
@@ -73,15 +76,51 @@ class MetadataRepository @Inject constructor(
         }
     }
 
+    /**
+     * Clave de la serie de un cómic para recordar equivalencias: la serie que
+     * dice el nombre del archivo o, si solo trae el número («01.cbz»), su carpeta.
+     */
+    fun seriesKey(comic: Comic): String? {
+        val name = SeriesGrouper.fileSeriesName(File(comic.filePath).name)
+            ?: comic.folder?.let(SeriesGrouper::folderSeriesName)
+        return name?.let(SeriesGrouper::normalize)?.takeIf { it.isNotEmpty() }
+    }
+
+    /** Nombre de la serie para buscar: el del archivo o, si no tiene letras, el de la carpeta. */
+    private fun seriesName(comic: Comic): String {
+        val parsed = parse(comic)
+        return SeriesGrouper.fileSeriesName(File(comic.filePath).name)
+            ?: comic.folder?.let(SeriesGrouper::folderSeriesName)
+            ?: parsed.series
+    }
+
+    /** Equivalencia guardada para la serie de este cómic, si el usuario eligió una. */
+    suspend fun aliasFor(comic: Comic, source: MetadataSource): SeriesAlias? =
+        seriesKey(comic)?.let { aliases.get(it, source) }
+
+    /**
+     * Qué escribir en la búsqueda de Metron: la serie que el usuario eligió
+     * antes para esta serie, el título original en inglés si es un título
+     * español conocido, o el nombre del archivo.
+     */
+    suspend fun suggestedQuery(comic: Comic, source: MetadataSource, fileSeries: String? = null): QuerySuggestion {
+        val original = fileSeries ?: seriesName(comic)
+        if (source != MetadataSource.METRON) return QuerySuggestion(original, original, QuerySuggestion.Kind.FILE)
+        aliasFor(comic, source)?.let { return QuerySuggestion(it.remoteName, original, QuerySuggestion.Kind.REMEMBERED) }
+        SpanishTitles.toEnglish(original)?.let { return QuerySuggestion(it, original, QuerySuggestion.Kind.TRANSLATED) }
+        return QuerySuggestion(original, original, QuerySuggestion.Kind.FILE)
+    }
+
     /** Texto con el que abrir «Buscar datos» para un libro. */
     fun bookQuery(book: BookMetadata): String =
         book.isbn?.let { "isbn:$it" }
             ?: listOfNotNull(book.title, book.authors.firstOrNull()).joinToString(" ")
 
-    suspend fun search(source: MetadataSource, parsed: ParsedName, query: String): List<MetadataCandidate> =
+    suspend fun search(source: MetadataSource, comic: Comic, query: String): List<MetadataCandidate> =
         withContext(Dispatchers.IO) {
+            val parsed = parse(comic)
             when (source) {
-                MetadataSource.METRON -> searchMetron(parsed, query)
+                MetadataSource.METRON -> searchMetron(comic, parsed, query)
                 MetadataSource.ANILIST -> searchAniList(parsed, query)
                 MetadataSource.OPEN_LIBRARY, MetadataSource.GOOGLE_BOOKS -> {
                     val isbn = Isbn.fromQuery(query)
@@ -89,6 +128,34 @@ class MetadataRepository @Inject constructor(
                 }
             }.sortedByDescending { it.score }
         }
+
+    /**
+     * Guarda la elección del usuario y la recuerda para el resto de la serie
+     * (solo Metron). Devuelve los otros cómics de la misma serie que aún no
+     * tienen datos confirmados, para volver a buscarlos con la equivalencia.
+     */
+    suspend fun confirm(comic: Comic, candidate: MetadataCandidate, library: List<Comic>): List<Comic> {
+        apply(comic.id, candidate, LookupStatus.CONFIRMED)
+        if (candidate.source != MetadataSource.METRON) return emptyList()
+        val remoteName = candidate.seriesName ?: return emptyList()
+        val key = seriesKey(comic) ?: return emptyList()
+        val previous = aliases.get(key, MetadataSource.METRON)
+        aliases.upsert(SeriesAlias(key, MetadataSource.METRON, candidate.seriesId, remoteName))
+        if (previous?.remoteSeriesId != null && previous.remoteSeriesId == candidate.seriesId) return emptyList()
+        return library.filter { other ->
+            other.id != comic.id && seriesKey(other) == key &&
+                !BookMetadataReader.handles(other.format) &&
+                dao.get(other.id)?.status != LookupStatus.CONFIRMED
+        }
+    }
+
+    /** Vuelve a buscar un cómic usando la equivalencia de su serie (tras [confirm]). */
+    suspend fun relookup(comic: Comic): Boolean {
+        val existing = dao.get(comic.id)
+        if (existing?.status == LookupStatus.CONFIRMED) return false
+        if (existing != null) dao.delete(comic.id)
+        return autoLookup(comic)
+    }
 
     /** Descarga el detalle del candidato y lo guarda. */
     suspend fun apply(comicId: Long, candidate: MetadataCandidate, status: LookupStatus): OnlineMetadata =
@@ -123,9 +190,9 @@ class MetadataRepository @Inject constructor(
         val source = sourceFor(comic, info)
         if (source == MetadataSource.METRON && credentials.metron.value == null) return false
 
-        val parsed = parse(comic)
+        val query = suggestedQuery(comic, source, parse(comic).series).query
         val results = try {
-            search(source, parsed, parsed.series)
+            search(source, comic, query)
         } catch (e: MetadataError) {
             return false
         }
@@ -182,18 +249,42 @@ class MetadataRepository @Inject constructor(
 
     // --- Metron ---------------------------------------------------------
 
-    private suspend fun searchMetron(parsed: ParsedName, query: String): List<MetadataCandidate> {
+    /**
+     * Metron cataloga las ediciones estadounidenses en inglés. Se busca por la
+     * serie recordada (por id, lo más fiable), por lo que escribió el usuario
+     * y, si no hay nada, por su traducción al inglés si es un título español
+     * conocido. El número del archivo se usa primero y, sin resultados, se
+     * prueba solo con la serie.
+     */
+    private suspend fun searchMetron(comic: Comic, parsed: ParsedName, query: String): List<MetadataCandidate> {
         if (credentials.metron.value == null) throw MetadataError.NoCredentials
-        val number = parsed.number?.takeIf { query.equals(parsed.series, ignoreCase = true) }
-        val response = metron.searchIssues(seriesName = query, number = number)
+        val alias = aliasFor(comic, MetadataSource.METRON)
+        // Al puntuar, la serie buscada sustituye a la del archivo; el año del
+        // archivo es el de la edición española y no se compara si se tradujo.
+        fun scoring(q: String) = parsed.copy(series = q, year = parsed.year.takeIf { q.equals(parsed.series, ignoreCase = true) })
+
+        if (alias?.remoteSeriesId != null && query.equals(alias.remoteName, ignoreCase = true)) {
+            val bySeries = metronIssues(seriesId = alias.remoteSeriesId, number = parsed.number)
+            if (bySeries.isNotEmpty()) return bySeries.map { it.toCandidate(scoring(alias.remoteName)) }
+        }
+        val attempts = listOfNotNull(query, SpanishTitles.toEnglish(query)).distinctBy { it.lowercase() }
+        for (q in attempts) {
+            val results = metronIssues(seriesName = q, number = parsed.number)
+            if (results.isNotEmpty()) return results.map { it.toCandidate(scoring(q)) }
+        }
+        return emptyList()
+    }
+
+    private suspend fun metronIssues(seriesName: String? = null, seriesId: Long? = null, number: String?): List<MetronIssueSummary> {
+        val response = metron.searchIssues(seriesName = seriesName, seriesId = seriesId, number = number)
         if (response.code() == 401) throw MetadataError.BadCredentials
         if (!response.isSuccessful) throw MetadataError.Http(response.code())
         var results = response.body()?.results.orEmpty()
         // Si con número no hay nada, se prueba solo con la serie
         if (results.isEmpty() && number != null) {
-            results = metron.searchIssues(seriesName = query).body()?.results.orEmpty()
+            results = metron.searchIssues(seriesName = seriesName, seriesId = seriesId).body()?.results.orEmpty()
         }
-        return results.take(20).map { it.toCandidate(parsed) }
+        return results.take(20)
     }
 
     private fun MetronIssueSummary.toCandidate(parsed: ParsedName): MetadataCandidate {
@@ -207,7 +298,9 @@ class MetadataRepository @Inject constructor(
             number = number,
             year = year,
             coverUrl = image,
-            score = MatchScorer.score(parsed, listOf(seriesName), number, year)
+            score = MatchScorer.score(parsed, listOf(seriesName), number, year),
+            seriesId = series?.id,
+            seriesName = series?.name
         )
     }
 

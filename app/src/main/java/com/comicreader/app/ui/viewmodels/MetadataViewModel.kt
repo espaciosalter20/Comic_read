@@ -10,6 +10,7 @@ import com.comicreader.app.data.metadata.MetadataCandidate
 import com.comicreader.app.data.metadata.MetadataRepository
 import com.comicreader.app.data.metadata.MetadataSource
 import com.comicreader.app.data.metadata.MetadataSyncer
+import com.comicreader.app.data.metadata.QuerySuggestion
 import com.comicreader.app.data.models.Comic
 import com.comicreader.app.data.preferences.AppPreferences
 import com.comicreader.app.data.remote.CredentialStore
@@ -30,7 +31,9 @@ data class MetadataSearchState(
     val isLoading: Boolean = false,
     val isApplying: Boolean = false,
     val error: String? = null,
-    val searched: Boolean = false
+    val searched: Boolean = false,
+    /** De dónde sale el texto propuesto (traducido, recordado…), para explicarlo. */
+    val suggestion: QuerySuggestion? = null
 )
 
 sealed class ConnectResult {
@@ -73,6 +76,10 @@ class MetadataViewModel @Inject constructor(
     private val _search = MutableStateFlow<MetadataSearchState?>(null)
     val search: StateFlow<MetadataSearchState?> = _search.asStateFlow()
     private var searchJob: Job? = null
+
+    /** Avisos breves para mostrar en un Snackbar o Toast. */
+    private val _notice = MutableSharedFlow<String>(extraBufferCapacity = 1)
+    val notice: SharedFlow<String> = _notice.asSharedFlow()
 
     // --- Cuenta y preferencias -----------------------------------------
 
@@ -122,18 +129,32 @@ class MetadataViewModel @Inject constructor(
             val existing = repository.get(comic.id)
             val source = existing?.source ?: repository.sourceFor(comic, info)
             val book = if (BookMetadataReader.handles(comic.format)) BookMetadataReader.read(file, comic.format) else null
+            val suggestion = when {
+                source.isBook && book != null -> null
+                else -> repository.suggestedQuery(comic, source, info?.series ?: book?.title)
+            }
             val query = when {
                 source.isBook && book != null -> repository.bookQuery(book)
-                else -> info?.series ?: book?.title ?: repository.parse(comic).series
+                else -> suggestion!!.query
             }
-            _search.value = MetadataSearchState(comic, source, query)
+            _search.value = MetadataSearchState(comic, source, query, suggestion = suggestion)
             runSearch()
         }
     }
 
     fun setSource(source: MetadataSource) {
-        _search.update { it?.copy(source = source, results = emptyList(), error = null, searched = false) }
-        runSearch()
+        val state = _search.value ?: return
+        _search.value = state.copy(source = source, results = emptyList(), error = null, searched = false)
+        // Al pasar a Metron se propone el título en inglés; al salir, el original
+        val previous = state.suggestion
+        if (previous != null && !source.isBook) {
+            viewModelScope.launch {
+                val next = repository.suggestedQuery(state.comic, source, previous.original)
+                val keepTyped = state.query != previous.query
+                _search.update { it?.copy(suggestion = next, query = if (keepTyped) it.query else next.query) }
+                runSearch()
+            }
+        } else runSearch()
     }
 
     fun setQuery(query: String) {
@@ -146,8 +167,7 @@ class MetadataViewModel @Inject constructor(
         searchJob?.cancel()
         _search.value = state.copy(isLoading = true, error = null)
         searchJob = viewModelScope.launch {
-            val parsed = repository.parse(state.comic)
-            runCatching { repository.search(state.source, parsed, state.query.trim()) }
+            runCatching { repository.search(state.source, state.comic, state.query.trim()) }
                 .onSuccess { results ->
                     _search.update { it?.copy(results = results, isLoading = false, searched = true) }
                 }
@@ -161,8 +181,11 @@ class MetadataViewModel @Inject constructor(
         val state = _search.value ?: return
         _search.value = state.copy(isApplying = true, error = null)
         viewModelScope.launch {
-            runCatching { repository.apply(state.comic.id, candidate, LookupStatus.CONFIRMED) }
-                .onSuccess { _search.value = null }
+            runCatching { syncer.confirm(state.comic, candidate) }
+                .onSuccess { others ->
+                    _search.value = null
+                    if (others > 0) _notice.tryEmit("Se buscarán con esta serie los otros $others números de la pila")
+                }
                 .onFailure { e -> _search.update { it?.copy(isApplying = false, error = e.message ?: "Error de conexión") } }
         }
     }

@@ -104,5 +104,25 @@ data class MetadataCandidate(
     val pageCount: Int? = null,
     val summary: String? = null,
     val genres: String? = null,
-    val language: String? = null
+    val language: String? = null,
+    // Serie en Metron, para recordar la equivalencia con la del archivo
+    val seriesId: Long? = null,
+    val seriesName: String? = null
 )
+
+/** Texto propuesto para buscar y de dónde sale. */
+data class QuerySuggestion(
+    val query: String,
+    /** Serie tal como viene del archivo. */
+    val original: String,
+    val kind: Kind
+) {
+    enum class Kind {
+        /** El nombre del archivo, sin cambios. */
+        FILE,
+        /** Traducido al inglés con el diccionario de títulos españoles. */
+        TRANSLATED,
+        /** La serie que el usuario eligió para otro número de esta serie. */
+        REMEMBERED
+    }
+}

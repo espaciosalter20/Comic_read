@@ -1,6 +1,7 @@
 package com.comicreader.app.ui.screens
 
 import android.net.Uri
+import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -110,6 +111,11 @@ fun LibraryScreen(
             onDelete = { viewModel.removeComic(d.comic) },
             onSearchData = { metadataViewModel.openSearch(d.comic) }
         )
+    }
+
+    val noticeContext = LocalContext.current
+    LaunchedEffect(metadataViewModel) {
+        metadataViewModel.notice.collect { Toast.makeText(noticeContext, it, Toast.LENGTH_LONG).show() }
     }
 
     search?.let { s ->

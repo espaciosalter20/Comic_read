@@ -15,7 +15,8 @@ interface MetronApi {
 
     @GET("issue/")
     suspend fun searchIssues(
-        @Query("series_name") seriesName: String,
+        @Query("series_name") seriesName: String? = null,
+        @Query("series_id") seriesId: Long? = null,
         @Query("number") number: String? = null,
         @Query("cover_year") coverYear: Int? = null
     ): Response<MetronPage<MetronIssueSummary>>
