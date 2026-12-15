@@ -16,6 +16,7 @@ import com.comicreader.app.data.preferences.AppPreferences
 import com.comicreader.app.data.remote.CredentialStore
 import com.comicreader.app.data.remote.MetronCredentials
 import dagger.hilt.android.lifecycle.HiltViewModel
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.*
 import kotlinx.coroutines.launch
@@ -166,8 +167,15 @@ class MetadataViewModel @Inject constructor(
         if (state.query.isBlank()) return
         searchJob?.cancel()
         _search.value = state.copy(isLoading = true, error = null)
-        searchJob = viewModelScope.launch {
-            runCatching { repository.search(state.source, state.comic, state.query.trim()) }
+        val job = viewModelScope.launch {
+            val result = try {
+                Result.success(repository.search(state.source, state.comic, state.query.trim()))
+            } catch (e: CancellationException) {
+                throw e // una búsqueda nueva la sustituyó: no toca el estado
+            } catch (e: Exception) {
+                Result.failure(e)
+            }
+            result
                 .onSuccess { results ->
                     _search.update { it?.copy(results = results, isLoading = false, searched = true) }
                 }
@@ -175,6 +183,7 @@ class MetadataViewModel @Inject constructor(
                     _search.update { it?.copy(isLoading = false, searched = true, error = e.message ?: "Error de conexión") }
                 }
         }
+        searchJob = job
     }
 
     fun choose(candidate: MetadataCandidate) {
