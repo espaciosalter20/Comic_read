@@ -40,7 +40,7 @@ object SeriesGrouper {
         "ebooks", "epub", "pdf", "cbz", "cbr", "lectura", "leer"
     )
 
-    private val brackets = Regex("""\[[^]]*]|\([^)]*\)|\{[^}]*}""")
+    private val brackets = Regex("""\[[^\]]*\]|\([^)]*\)|\{[^}]*\}""")
     private val volumeMarker = Regex(
         """(?i)[\s\-_.,:]*\b(?:v|vol|volume|volumen|tomo|t|libro|book|parte|part|season|temporada|arco|arc)\.?\s*#?\s*0*\d+\b.*$"""
     )
