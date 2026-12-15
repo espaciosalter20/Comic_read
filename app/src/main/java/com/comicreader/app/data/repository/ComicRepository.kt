@@ -89,6 +89,7 @@ class ComicRepository @Inject constructor(
             }) {
                 is ImportOutcome.Added -> outcome.comic
                 is ImportOutcome.AlreadyThere -> outcome.comic
+                is ImportOutcome.Relinked -> outcome.comic
                 ImportOutcome.Unsupported -> error("Formato no soportado: $fileName")
                 ImportOutcome.Excluded -> error("Título quitado de la biblioteca")
             }
