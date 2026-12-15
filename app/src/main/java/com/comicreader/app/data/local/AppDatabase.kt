@@ -6,16 +6,19 @@ import androidx.room.migration.Migration
 import androidx.sqlite.db.SupportSQLiteDatabase
 import com.comicreader.app.data.metadata.OnlineMetadata
 import com.comicreader.app.data.metadata.OnlineMetadataDao
+import com.comicreader.app.data.metadata.SeriesAlias
+import com.comicreader.app.data.metadata.SeriesAliasDao
 
 @Database(
-    entities = [ComicEntity::class, OnlineMetadata::class, ExcludedFile::class],
-    version = 8,
+    entities = [ComicEntity::class, OnlineMetadata::class, ExcludedFile::class, SeriesAlias::class],
+    version = 9,
     exportSchema = true
 )
 abstract class AppDatabase : RoomDatabase() {
     abstract fun comicDao(): ComicDao
     abstract fun onlineMetadataDao(): OnlineMetadataDao
     abstract fun excludedFileDao(): ExcludedFileDao
+    abstract fun seriesAliasDao(): SeriesAliasDao
 
     companion object {
         const val NAME = "comicverse.db"
@@ -67,6 +70,17 @@ abstract class AppDatabase : RoomDatabase() {
         val MIGRATION_7_8 = object : Migration(7, 8) {
             override fun migrate(db: SupportSQLiteDatabase) {
                 db.execSQL("ALTER TABLE `comics` ADD COLUMN `folder` TEXT")
+            }
+        }
+
+        /** v9: equivalencias de series elegidas en «Buscar datos» (español → Metron). */
+        val MIGRATION_8_9 = object : Migration(8, 9) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    "CREATE TABLE IF NOT EXISTS `series_alias` (`seriesKey` TEXT NOT NULL, " +
+                        "`source` TEXT NOT NULL, `remoteSeriesId` INTEGER, `remoteName` TEXT NOT NULL, " +
+                        "`updatedAt` INTEGER NOT NULL, PRIMARY KEY(`seriesKey`, `source`))"
+                )
             }
         }
 

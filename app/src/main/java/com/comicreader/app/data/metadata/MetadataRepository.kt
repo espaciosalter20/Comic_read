@@ -7,6 +7,13 @@ import com.comicreader.app.core.metadata.Isbn
 import com.comicreader.app.core.metadata.FilenameParser
 import com.comicreader.app.core.metadata.MatchScorer
 import com.comicreader.app.core.metadata.ParsedName
+import com.comicreader.app.core.metadata.SpanishTitles
+import com.comicreader.app.core.metadata.GcdText
+import com.comicreader.app.data.remote.GcdApi
+import com.comicreader.app.data.remote.GcdIssueSummary
+import com.comicreader.app.data.remote.GcdSeries
+import com.comicreader.app.data.remote.GcdStory
+import com.comicreader.app.core.library.SeriesGrouper
 import com.comicreader.app.core.readingmode.ComicInfo
 import com.comicreader.app.data.models.Comic
 import com.comicreader.app.data.models.ReadingDirection
@@ -48,7 +55,9 @@ class MetadataRepository @Inject constructor(
     private val credentials: CredentialStore,
     private val dao: OnlineMetadataDao,
     private val openLibrary: OpenLibraryApi,
-    private val googleBooks: GoogleBooksApi
+    private val googleBooks: GoogleBooksApi,
+    private val aliases: SeriesAliasDao,
+    private val gcd: GcdApi
 ) {
     fun observe(comicId: Long): Flow<OnlineMetadata?> = dao.observe(comicId)
 
@@ -59,7 +68,9 @@ class MetadataRepository @Inject constructor(
 
     /**
      * Fuente para un cómic: AniList si es manga o webtoon (por elección del
-     * usuario, ComicInfo.xml o pistas del nombre); Metron en otro caso.
+     * usuario, ComicInfo.xml o pistas del nombre); Grand Comics Database si el
+     * cómic parece una edición en español o no hay cuenta de Metron; Metron en
+     * otro caso.
      */
     fun sourceFor(comic: Comic, info: ComicInfo?): MetadataSource {
         val mangaLike = comic.readingMode == ReadingMode.WEBTOON ||
@@ -69,8 +80,55 @@ class MetadataRepository @Inject constructor(
         return when {
             mangaLike -> MetadataSource.ANILIST
             BookMetadataReader.handles(comic.format) -> MetadataSource.OPEN_LIBRARY
+            credentials.metron.value == null -> MetadataSource.GCD
+            GcdText.looksSpanish(info?.series ?: seriesName(comic), info?.language) -> MetadataSource.GCD
             else -> MetadataSource.METRON
         }
+    }
+
+    /** Fuente de respaldo para cómics occidentales: la otra de las dos. */
+    private fun fallbackFor(source: MetadataSource): MetadataSource? = when (source) {
+        MetadataSource.GCD -> MetadataSource.METRON.takeIf { credentials.metron.value != null }
+        MetadataSource.METRON -> MetadataSource.GCD
+        else -> null
+    }
+
+    /**
+     * Clave de la serie de un cómic para recordar equivalencias: la serie que
+     * dice el nombre del archivo o, si solo trae el número («01.cbz»), su carpeta.
+     */
+    fun seriesKey(comic: Comic): String? {
+        val name = SeriesGrouper.fileSeriesName(File(comic.filePath).name)
+            ?: comic.folder?.let(SeriesGrouper::folderSeriesName)
+        return name?.let(SeriesGrouper::normalize)?.takeIf { it.isNotEmpty() }
+    }
+
+    /** Nombre de la serie para buscar: el del archivo o, si no tiene letras, el de la carpeta. */
+    private fun seriesName(comic: Comic): String {
+        val parsed = parse(comic)
+        return SeriesGrouper.fileSeriesName(File(comic.filePath).name)
+            ?: comic.folder?.let(SeriesGrouper::folderSeriesName)
+            ?: parsed.series
+    }
+
+    /** Equivalencia guardada para la serie de este cómic, si el usuario eligió una. */
+    suspend fun aliasFor(comic: Comic, source: MetadataSource): SeriesAlias? =
+        seriesKey(comic)?.let { aliases.get(it, source) }
+
+    /**
+     * Qué escribir en la búsqueda: la serie que el usuario eligió antes para
+     * esta serie; en Metron, además, el título original en inglés si es un
+     * título español conocido; si no, el nombre del archivo.
+     */
+    suspend fun suggestedQuery(comic: Comic, source: MetadataSource, fileSeries: String? = null): QuerySuggestion {
+        val original = fileSeries ?: seriesName(comic)
+        if (source != MetadataSource.METRON && source != MetadataSource.GCD) {
+            return QuerySuggestion(original, original, QuerySuggestion.Kind.FILE)
+        }
+        aliasFor(comic, source)?.let { return QuerySuggestion(it.remoteName, original, QuerySuggestion.Kind.REMEMBERED) }
+        if (source == MetadataSource.GCD) return QuerySuggestion(original, original, QuerySuggestion.Kind.FILE)
+        SpanishTitles.toEnglish(original)?.let { return QuerySuggestion(it, original, QuerySuggestion.Kind.TRANSLATED) }
+        return QuerySuggestion(original, original, QuerySuggestion.Kind.FILE)
     }
 
     /** Texto con el que abrir «Buscar datos» para un libro. */
@@ -78,10 +136,12 @@ class MetadataRepository @Inject constructor(
         book.isbn?.let { "isbn:$it" }
             ?: listOfNotNull(book.title, book.authors.firstOrNull()).joinToString(" ")
 
-    suspend fun search(source: MetadataSource, parsed: ParsedName, query: String): List<MetadataCandidate> =
+    suspend fun search(source: MetadataSource, comic: Comic, query: String): List<MetadataCandidate> =
         withContext(Dispatchers.IO) {
+            val parsed = parse(comic)
             when (source) {
-                MetadataSource.METRON -> searchMetron(parsed, query)
+                MetadataSource.METRON -> searchMetron(comic, parsed, query)
+                MetadataSource.GCD -> searchGcd(comic, parsed, query)
                 MetadataSource.ANILIST -> searchAniList(parsed, query)
                 MetadataSource.OPEN_LIBRARY, MetadataSource.GOOGLE_BOOKS -> {
                     val isbn = Isbn.fromQuery(query)
@@ -90,11 +150,40 @@ class MetadataRepository @Inject constructor(
             }.sortedByDescending { it.score }
         }
 
+    /**
+     * Guarda la elección del usuario y la recuerda para el resto de la serie
+     * (Metron y Grand Comics Database). Devuelve los otros cómics de la misma serie que aún no
+     * tienen datos confirmados, para volver a buscarlos con la equivalencia.
+     */
+    suspend fun confirm(comic: Comic, candidate: MetadataCandidate, library: List<Comic>): List<Comic> {
+        apply(comic.id, candidate, LookupStatus.CONFIRMED)
+        if (candidate.source != MetadataSource.METRON && candidate.source != MetadataSource.GCD) return emptyList()
+        val remoteName = candidate.seriesName ?: return emptyList()
+        val key = seriesKey(comic) ?: return emptyList()
+        val previous = aliases.get(key, candidate.source)
+        aliases.upsert(SeriesAlias(key, candidate.source, candidate.seriesId, remoteName))
+        if (previous?.remoteSeriesId != null && previous.remoteSeriesId == candidate.seriesId) return emptyList()
+        return library.filter { other ->
+            other.id != comic.id && seriesKey(other) == key &&
+                !BookMetadataReader.handles(other.format) &&
+                dao.get(other.id)?.status != LookupStatus.CONFIRMED
+        }
+    }
+
+    /** Vuelve a buscar un cómic usando la equivalencia de su serie (tras [confirm]). */
+    suspend fun relookup(comic: Comic): Boolean {
+        val existing = dao.get(comic.id)
+        if (existing?.status == LookupStatus.CONFIRMED) return false
+        if (existing != null) dao.delete(comic.id)
+        return autoLookup(comic)
+    }
+
     /** Descarga el detalle del candidato y lo guarda. */
     suspend fun apply(comicId: Long, candidate: MetadataCandidate, status: LookupStatus): OnlineMetadata =
         withContext(Dispatchers.IO) {
             val metadata = when (candidate.source) {
                 MetadataSource.METRON -> metronDetail(comicId, candidate.remoteId.toLong(), status)
+                MetadataSource.GCD -> gcdDetail(comicId, candidate, status)
                 MetadataSource.ANILIST -> aniListDetail(comicId, candidate.remoteId.toLong(), status)
                 MetadataSource.OPEN_LIBRARY -> openLibraryDetail(comicId, candidate, status)
                 MetadataSource.GOOGLE_BOOKS -> googleDetail(comicId, candidate, status)
@@ -120,20 +209,31 @@ class MetadataRepository @Inject constructor(
         val info = ComicInfoReader.read(File(comic.filePath), comic.format)?.let { ComicInfo.parse(it) }
         if (info?.series != null || info?.title != null) return false
 
-        val source = sourceFor(comic, info)
-        if (source == MetadataSource.METRON && credentials.metron.value == null) return false
-
-        val parsed = parse(comic)
-        val results = try {
-            search(source, parsed, parsed.series)
-        } catch (e: MetadataError) {
-            return false
+        val primary = sourceFor(comic, info)
+        // Cómic occidental: la fuente principal y, sin coincidencia clara, la otra
+        val sources = listOfNotNull(primary, fallbackFor(primary))
+        var best: MetadataCandidate? = null
+        var answered = false
+        for (source in sources) {
+            val query = suggestedQuery(comic, source, parse(comic).series).query
+            val results = try {
+                search(source, comic, query)
+            } catch (e: MetadataError) {
+                continue
+            } catch (e: java.io.IOException) {
+                continue
+            }
+            answered = true
+            val top = results.firstOrNull()
+            if (top != null && (best == null || top.score > best.score)) best = top
+            if ((best?.score ?: 0.0) >= MatchScorer.AUTO_ACCEPT) break
         }
-        val best = results.firstOrNull()
+        if (!answered) return false // sin conexión o sin servicio: se reintenta en el próximo arranque
+        val chosen = best
         when {
-            best != null && best.score >= MatchScorer.AUTO_ACCEPT -> apply(comic.id, best, LookupStatus.MATCHED)
-            best != null -> dao.upsert(OnlineMetadata(comic.id, source, LookupStatus.NEEDS_REVIEW))
-            else -> dao.upsert(OnlineMetadata(comic.id, source, LookupStatus.NOT_FOUND))
+            chosen != null && chosen.score >= MatchScorer.AUTO_ACCEPT -> apply(comic.id, chosen, LookupStatus.MATCHED)
+            chosen != null -> dao.upsert(OnlineMetadata(comic.id, chosen.source, LookupStatus.NEEDS_REVIEW))
+            else -> dao.upsert(OnlineMetadata(comic.id, primary, LookupStatus.NOT_FOUND))
         }
         return true
     }
@@ -182,18 +282,42 @@ class MetadataRepository @Inject constructor(
 
     // --- Metron ---------------------------------------------------------
 
-    private suspend fun searchMetron(parsed: ParsedName, query: String): List<MetadataCandidate> {
+    /**
+     * Metron cataloga las ediciones estadounidenses en inglés. Se busca por la
+     * serie recordada (por id, lo más fiable), por lo que escribió el usuario
+     * y, si no hay nada, por su traducción al inglés si es un título español
+     * conocido. El número del archivo se usa primero y, sin resultados, se
+     * prueba solo con la serie.
+     */
+    private suspend fun searchMetron(comic: Comic, parsed: ParsedName, query: String): List<MetadataCandidate> {
         if (credentials.metron.value == null) throw MetadataError.NoCredentials
-        val number = parsed.number?.takeIf { query.equals(parsed.series, ignoreCase = true) }
-        val response = metron.searchIssues(seriesName = query, number = number)
+        val alias = aliasFor(comic, MetadataSource.METRON)
+        // Al puntuar, la serie buscada sustituye a la del archivo; el año del
+        // archivo es el de la edición española y no se compara si se tradujo.
+        fun scoring(q: String) = parsed.copy(series = q, year = parsed.year.takeIf { q.equals(parsed.series, ignoreCase = true) })
+
+        if (alias?.remoteSeriesId != null && query.equals(alias.remoteName, ignoreCase = true)) {
+            val bySeries = metronIssues(seriesId = alias.remoteSeriesId, number = parsed.number)
+            if (bySeries.isNotEmpty()) return bySeries.map { it.toCandidate(scoring(alias.remoteName)) }
+        }
+        val attempts = listOfNotNull(query, SpanishTitles.toEnglish(query)).distinctBy { it.lowercase() }
+        for (q in attempts) {
+            val results = metronIssues(seriesName = q, number = parsed.number)
+            if (results.isNotEmpty()) return results.map { it.toCandidate(scoring(q)) }
+        }
+        return emptyList()
+    }
+
+    private suspend fun metronIssues(seriesName: String? = null, seriesId: Long? = null, number: String?): List<MetronIssueSummary> {
+        val response = metron.searchIssues(seriesName = seriesName, seriesId = seriesId, number = number)
         if (response.code() == 401) throw MetadataError.BadCredentials
         if (!response.isSuccessful) throw MetadataError.Http(response.code())
         var results = response.body()?.results.orEmpty()
         // Si con número no hay nada, se prueba solo con la serie
         if (results.isEmpty() && number != null) {
-            results = metron.searchIssues(seriesName = query).body()?.results.orEmpty()
+            results = metron.searchIssues(seriesName = seriesName, seriesId = seriesId).body()?.results.orEmpty()
         }
-        return results.take(20).map { it.toCandidate(parsed) }
+        return results.take(20)
     }
 
     private fun MetronIssueSummary.toCandidate(parsed: ParsedName): MetadataCandidate {
@@ -207,7 +331,9 @@ class MetadataRepository @Inject constructor(
             number = number,
             year = year,
             coverUrl = image,
-            score = MatchScorer.score(parsed, listOf(seriesName), number, year)
+            score = MatchScorer.score(parsed, listOf(seriesName), number, year),
+            seriesId = series?.id,
+            seriesName = series?.name
         )
     }
 
@@ -235,6 +361,165 @@ class MetadataRepository @Inject constructor(
             coverUrl = issue.image,
             siteUrl = issue.resourceUrl,
             pageCount = issue.pageCount
+        )
+    }
+
+    // --- Grand Comics Database ------------------------------------------
+
+    /**
+     * Grand Comics Database busca por nombre de serie («contiene», sin
+     * acentos) y número. Con una serie recordada se busca el número dentro de
+     * ella. Sin número, o si con número no hay nada, se ofrecen series: al
+     * elegir una se toma el número del archivo o, si no está, el primero.
+     */
+    private suspend fun searchGcd(comic: Comic, parsed: ParsedName, query: String): List<MetadataCandidate> {
+        val name = query.replace('/', ' ').replace(Regex("""\s+"""), " ").trim()
+        if (name.isEmpty()) return emptyList()
+        val scoring = parsed.copy(series = name)
+
+        val alias = aliasFor(comic, MetadataSource.GCD)
+        if (alias?.remoteSeriesId != null && name.equals(alias.remoteName, ignoreCase = true)) {
+            val series = gcdCall { gcd.series(alias.remoteSeriesId) }
+            if (series != null) {
+                val inSeries = gcdIssuesOf(series, alias.remoteSeriesId, parsed)
+                if (inSeries.isNotEmpty()) return inSeries
+            }
+        }
+
+        val number = parsed.number
+        if (number != null) {
+            var issues = parsed.year?.let { y -> gcdCall { gcd.issuesByNameAndYear(name, number, y) }?.results }.orEmpty()
+            if (issues.isEmpty()) issues = gcdCall { gcd.issuesByName(name, number) }?.results.orEmpty()
+            val candidates = issues.filter { it.variantOf == null }.mapNotNull { it.toCandidate(scoring) }
+            if (candidates.isNotEmpty()) return candidates.sortedByDescending { it.score }.take(25)
+        }
+        val series = gcdCall { gcd.seriesByName(name) }?.results.orEmpty()
+        return series.mapNotNull { it.toCandidate(scoring) }.sortedByDescending { it.score }.take(25)
+    }
+
+    /**
+     * Ejemplares de una serie recordada: el del número del archivo si está (se
+     * acepta solo, porque la serie ya la eligió el usuario); si no, los
+     * primeros para elegir.
+     */
+    private fun gcdIssuesOf(series: GcdSeries, seriesId: Long, parsed: ParsedName): List<MetadataCandidate> {
+        val (name, year) = GcdText.splitSeriesName(series.name.orEmpty())
+        val pairs = series.issueDescriptors.orEmpty().zip(series.activeIssues.orEmpty())
+        val wanted = parsed.number?.let { n -> pairs.filter { MatchScorer.sameNumber(n, it.first.substringBefore(' ')) } }
+        val found = !wanted.isNullOrEmpty()
+        return (if (found) wanted!! else pairs.take(25)).mapNotNull { (descriptor, url) ->
+            val id = GcdText.idFromUrl(url) ?: return@mapNotNull null
+            MetadataCandidate(
+                source = MetadataSource.GCD,
+                remoteId = id.toString(),
+                title = name.ifEmpty { "#$id" },
+                subtitle = gcdSubtitle(series.yearBegan ?: year, series.country, series.language),
+                number = descriptor.substringBefore(' ').ifEmpty { null },
+                year = series.yearBegan ?: year,
+                coverUrl = null,
+                score = if (found) 1.0 else 0.5,
+                seriesId = seriesId,
+                seriesName = series.name
+            )
+        }
+    }
+
+    private fun GcdIssueSummary.toCandidate(parsed: ParsedName): MetadataCandidate? {
+        val id = GcdText.idFromUrl(apiUrl) ?: return null
+        val (name, year) = GcdText.splitSeriesName(seriesName.orEmpty())
+        val number = descriptor?.substringBefore(' ')?.ifEmpty { null }
+        return MetadataCandidate(
+            source = MetadataSource.GCD,
+            remoteId = id.toString(),
+            title = name.ifEmpty { "#$id" },
+            subtitle = listOfNotNull(year?.let { "Serie de $it" }, publicationDate?.ifBlank { null })
+                .joinToString(" · ").ifEmpty { null },
+            number = number,
+            year = year,
+            coverUrl = null,
+            score = MatchScorer.score(parsed, GcdText.nameVariants(name), number, year),
+            seriesId = GcdText.idFromUrl(series),
+            seriesName = name.takeIf { it.isNotEmpty() }
+        )
+    }
+
+    /** Una serie como resultado: al elegirla se toma el número del archivo. */
+    private fun GcdSeries.toCandidate(parsed: ParsedName): MetadataCandidate? {
+        val id = GcdText.idFromUrl(apiUrl) ?: return null
+        val seriesName = name ?: return null
+        val issues = activeIssues.orEmpty().size
+        return MetadataCandidate(
+            source = MetadataSource.GCD,
+            remoteId = "$SERIES_PREFIX$id",
+            title = seriesName,
+            subtitle = listOfNotNull(gcdSubtitle(yearBegan, country, language), "$issues números").joinToString(" · "),
+            number = null,
+            year = yearBegan,
+            coverUrl = null,
+            // Sin el número no se sabe qué ejemplar es: nunca se acepta solo
+            score = MatchScorer.score(parsed.copy(number = null), GcdText.nameVariants(seriesName), null, yearBegan) * 0.8,
+            seriesId = id,
+            seriesName = seriesName,
+            fileNumber = parsed.number
+        )
+    }
+
+    private fun gcdSubtitle(year: Int?, country: String?, language: String?): String? =
+        listOfNotNull(
+            year?.let { "Serie de $it" },
+            country?.uppercase()?.ifEmpty { null },
+            language?.takeIf { it.isNotEmpty() && it != "es" }?.uppercase()
+        ).joinToString(" · ").ifEmpty { null }
+
+    private suspend fun <T> gcdCall(call: suspend () -> retrofit2.Response<T>): T? {
+        val response = call()
+        if (response.code() == 404) return null
+        if (!response.isSuccessful) throw MetadataError.Http(response.code())
+        return response.body()
+    }
+
+    private suspend fun gcdDetail(comicId: Long, c: MetadataCandidate, status: LookupStatus): OnlineMetadata {
+        // Si se eligió una serie, el ejemplar es el del número del archivo o el primero
+        val issueId = if (c.remoteId.startsWith(SERIES_PREFIX)) {
+            val seriesId = c.remoteId.removePrefix(SERIES_PREFIX).toLong()
+            val series = gcdCall { gcd.series(seriesId) } ?: throw MetadataError.Http(404)
+            val pairs = series.issueDescriptors.orEmpty().zip(series.activeIssues.orEmpty())
+            val pick = c.fileNumber?.let { n -> pairs.firstOrNull { MatchScorer.sameNumber(n, it.first.substringBefore(' ')) } }
+                ?: pairs.firstOrNull()
+            pick?.second?.let(GcdText::idFromUrl) ?: throw MetadataError.Http(404)
+        } else c.remoteId.toLong()
+
+        val issue = gcdCall { gcd.issue(issueId) } ?: throw MetadataError.Http(404)
+        // Serie y editorial son extras: si fallan se guarda lo demás
+        val series = GcdText.idFromUrl(issue.series)?.let { id -> runCatching { gcdCall { gcd.series(id) } }.getOrNull() }
+        val publisher = GcdText.idFromUrl(series?.publisher)?.let { id -> runCatching { gcdCall { gcd.publisher(id) } }.getOrNull() }
+        val stories = issue.stories.orEmpty()
+        val tales = stories.filter { it.type.equals("comic story", ignoreCase = true) }.ifEmpty { stories }
+        fun people(pick: (GcdStory) -> String?) =
+            tales.flatMap { GcdText.credits(pick(it)) }.distinct().joinToString(", ").ifEmpty { null }
+        val (seriesName, seriesYear) = GcdText.splitSeriesName(issue.seriesName ?: series?.name.orEmpty())
+        val summary = tales.mapNotNull { it.synopsis?.trim()?.ifEmpty { null } }.joinToString("\n\n").ifEmpty { null }
+            ?: issue.notes?.trim()?.ifEmpty { null }
+        return OnlineMetadata(
+            comicId = comicId,
+            source = MetadataSource.GCD,
+            status = status,
+            remoteId = issueId,
+            title = issue.title?.ifBlank { null } ?: tales.firstNotNullOfOrNull { it.title?.ifBlank { null } },
+            series = seriesName.ifEmpty { null },
+            number = issue.number?.ifBlank { null } ?: issue.descriptor,
+            year = issue.keyDate?.take(4)?.toIntOrNull() ?: seriesYear,
+            writers = people { it.script },
+            artists = people { it.pencils },
+            publisher = publisher?.name,
+            summary = summary,
+            genres = tales.flatMap { it.genre.orEmpty().split(';') }.map { it.trim() }.filter { it.isNotEmpty() }
+                .distinct().joinToString(", ").ifEmpty { null },
+            coverUrl = issue.cover,
+            siteUrl = "https://www.comics.org/issue/$issueId/",
+            pageCount = GcdText.pageCount(issue.pageCount),
+            isbn = issue.isbn?.let(Isbn::normalize),
+            language = series?.language
         )
     }
 
@@ -479,6 +764,9 @@ class MetadataRepository @Inject constructor(
         .trim()
 
     private companion object {
+        /** remoteId de un resultado que es una serie de GCD, no un ejemplar. */
+        const val SERIES_PREFIX = "s"
+
         /** Pistas de manga en el nombre: capítulos, tomos, "manga", grupos de scan. */
         val MANGA_HINTS = Regex("""(?i)\b(c|ch|chapter|cap[ií]tulo)\.?\s*\d|\btomo\b|\bmanga\b|\bmanhwa\b|\bwebtoon\b""")
     }

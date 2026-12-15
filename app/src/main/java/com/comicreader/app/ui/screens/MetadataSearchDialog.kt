@@ -21,6 +21,7 @@ import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
 import com.comicreader.app.data.metadata.MetadataCandidate
 import com.comicreader.app.data.metadata.MetadataSource
+import com.comicreader.app.data.metadata.QuerySuggestion
 import com.comicreader.app.ui.viewmodels.MetadataSearchState
 
 /**
@@ -51,6 +52,7 @@ fun MetadataSearchDialog(
                                 Text(
                                     when (source) {
                                         MetadataSource.METRON -> "Cómic (Metron)"
+                                        MetadataSource.GCD -> "Cómic (GCD)"
                                         MetadataSource.ANILIST -> "Manga (AniList)"
                                         MetadataSource.OPEN_LIBRARY -> "Libro (Open Library)"
                                         MetadataSource.GOOGLE_BOOKS -> "Google Books"
@@ -73,6 +75,17 @@ fun MetadataSearchDialog(
                     keyboardActions = KeyboardActions(onSearch = { onSearch() }),
                     modifier = Modifier.fillMaxWidth()
                 )
+                if (state.source == MetadataSource.METRON) {
+                    MetronLanguageHint(state)
+                } else if (state.source == MetadataSource.GCD) {
+                    Text(
+                        "Grand Comics Database (comics.org) cataloga ediciones de todo el mundo, también las de México, España o Argentina. " +
+                            "Busca por el nombre de la serie tal como sale en la portada. Al elegir un resultado se recuerda para toda la serie.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(top = 6.dp)
+                    )
+                }
                 Spacer(Modifier.height(8.dp))
                 when {
                     state.source == MetadataSource.METRON && !metronConnected -> Hint(
@@ -82,7 +95,10 @@ fun MetadataSearchDialog(
                         CircularProgressIndicator()
                     }
                     state.error != null -> Hint(state.error)
-                    state.searched && state.results.isEmpty() -> Hint("Sin resultados. Prueba con otro nombre.")
+                    state.searched && state.results.isEmpty() -> Hint(
+                        if (state.source == MetadataSource.METRON) "Sin resultados. Prueba con el título original en inglés."
+                        else "Sin resultados. Prueba con otro nombre."
+                    )
                     else -> LazyColumn(Modifier.fillMaxWidth()) {
                         items(state.results, key = { it.remoteId }) { candidate ->
                             CandidateRow(candidate, onClick = { onChoose(candidate) })
@@ -93,6 +109,32 @@ fun MetadataSearchDialog(
         },
         confirmButton = {},
         dismissButton = { TextButton(onClick = onDismiss) { Text("Cerrar") } }
+    )
+}
+
+/**
+ * Metron solo cataloga ediciones en inglés: explica de dónde sale el texto
+ * propuesto y que la elección se recuerda para la serie.
+ */
+@Composable
+private fun MetronLanguageHint(state: MetadataSearchState) {
+    val suggestion = state.suggestion
+    val typedOwn = suggestion != null && state.query.trim() != suggestion.query
+    val text = when {
+        suggestion == null || typedOwn ->
+            "Metron cataloga las ediciones originales en inglés: si no aparece, escribe el título original (por ejemplo, «The Amazing Spider-Man»)."
+        suggestion.kind == QuerySuggestion.Kind.REMEMBERED ->
+            "Serie que elegiste para «${suggestion.original}»."
+        suggestion.kind == QuerySuggestion.Kind.TRANSLATED ->
+            "Título original de «${suggestion.original}». Metron cataloga las ediciones en inglés."
+        else ->
+            "Metron cataloga las ediciones originales en inglés: si no aparece, escribe el título original."
+    }
+    Text(
+        text + " Al elegir un resultado se recuerda para toda la serie.",
+        style = MaterialTheme.typography.bodySmall,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+        modifier = Modifier.padding(top = 6.dp)
     )
 }
 
