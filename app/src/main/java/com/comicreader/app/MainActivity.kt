@@ -17,6 +17,9 @@ import androidx.compose.material3.Surface
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import android.net.Uri
+import androidx.navigation.NavType
+import androidx.navigation.navArgument
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
@@ -134,13 +137,20 @@ fun ComicReaderApp(viewModel: ComicReaderViewModel, metadataViewModel: MetadataV
         composable("explore") {
             ExploreScreen(
                 viewModel = viewModel,
-                onOpenCatalog = { server -> navController.navigate("opds/${server.id}") }
+                onOpenCatalog = { server -> navController.navigate("opds/${server.id}") },
+                onSearchCatalog = { server, query ->
+                    navController.navigate("opds/${server.id}?q=${Uri.encode(query)}")
+                }
             )
         }
 
-        composable("opds/{serverId}") { entry ->
+        composable(
+            "opds/{serverId}?q={q}",
+            arguments = listOf(navArgument("q") { type = NavType.StringType; nullable = true; defaultValue = null })
+        ) { entry ->
             OpdsBrowserScreen(
                 serverId = entry.arguments?.getString("serverId").orEmpty(),
+                initialQuery = entry.arguments?.getString("q"),
                 onExit = { navController.popBackStack() },
                 onOpenComic = { comic -> viewModel.openComic(comic) }
             )

@@ -68,6 +68,8 @@ import kotlinx.coroutines.flow.merge
 fun OpdsBrowserScreen(
     serverId: String,
     onExit: () -> Unit,
+    /** Búsqueda que lanzar al abrir (desde «Descubrir»). */
+    initialQuery: String? = null,
     onOpenComic: (Comic) -> Unit,
     viewModel: OpdsViewModel = hiltViewModel()
 ) {
@@ -80,6 +82,19 @@ fun OpdsBrowserScreen(
     val downloads by viewModel.downloads.collectAsState()
     val page = state.current
     var searching by rememberSaveable { mutableStateOf(false) }
+    // La búsqueda inicial, una sola vez y en cuanto el catálogo diga cómo se busca
+    var initialSearchDone by rememberSaveable { mutableStateOf(initialQuery.isNullOrBlank()) }
+    LaunchedEffect(state.search, initialSearchDone, page?.loading) {
+        if (initialSearchDone || initialQuery == null) return@LaunchedEffect
+        if (state.search != null) {
+            initialSearchDone = true
+            viewModel.search(initialQuery)
+        } else if (page != null && !page.loading && page.error == null && state.stack.size == 1) {
+            // La raíz ya cargó y no permite buscar
+            initialSearchDone = true
+            Toast.makeText(context, "Este catálogo no permite buscar", Toast.LENGTH_SHORT).show()
+        }
+    }
     var selected by remember { mutableStateOf<OpdsEntry?>(null) }
 
     BackHandler {

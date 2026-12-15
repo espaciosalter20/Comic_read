@@ -79,6 +79,10 @@ interface OnlineMetadataDao {
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsert(metadata: OnlineMetadata)
 
+    /** Datos aceptados (automáticos o elegidos) de toda la biblioteca. */
+    @Query("SELECT * FROM online_metadata WHERE status IN ('MATCHED', 'CONFIRMED')")
+    fun observeAccepted(): Flow<List<OnlineMetadata>>
+
     @Query("DELETE FROM online_metadata WHERE comicId = :comicId")
     suspend fun delete(comicId: Long)
 

@@ -35,7 +35,9 @@ data class AniListMedia(
     val coverImage: AniListCover? = null,
     val siteUrl: String? = null,
     val synonyms: List<String>? = null,
-    val staff: AniListStaffConnection? = null
+    val staff: AniListStaffConnection? = null,
+    val recommendations: AniListRecommendations? = null,
+    val isAdult: Boolean? = null
 )
 
 data class AniListTitle(val romaji: String? = null, val english: String? = null, val native: String? = null)
@@ -45,6 +47,8 @@ data class AniListStaffConnection(val edges: List<AniListStaffEdge>? = null)
 data class AniListStaffEdge(val role: String? = null, val node: AniListStaff? = null)
 data class AniListStaff(val name: AniListName? = null)
 data class AniListName(val full: String? = null)
+data class AniListRecommendations(val nodes: List<AniListRecommendation>? = null)
+data class AniListRecommendation(val rating: Int? = null, val mediaRecommendation: AniListMedia? = null)
 
 object AniListQueries {
     private const val MEDIA_FIELDS = """
@@ -69,6 +73,18 @@ object AniListQueries {
             $MEDIA_FIELDS
             description(asHtml: false)
             staff(perPage: 6, sort: RELEVANCE) { edges { role node { name { full } } } }
+          }
+        }
+    """
+
+    /** Lo que los usuarios de AniList recomiendan a quien leyó [id]. */
+    val RECOMMENDATIONS = """
+        query (${'$'}id: Int) {
+          Media(id: ${'$'}id, type: MANGA) {
+            id
+            recommendations(perPage: 12, sort: RATING_DESC) {
+              nodes { rating mediaRecommendation { $MEDIA_FIELDS isAdult } }
+            }
           }
         }
     """

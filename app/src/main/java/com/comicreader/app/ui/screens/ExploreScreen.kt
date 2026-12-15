@@ -13,7 +13,9 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -31,16 +33,21 @@ import com.comicreader.app.ui.viewmodels.OpdsViewModel
 import com.comicreader.app.ui.theme.ComicVerse
 import com.comicreader.app.ui.theme.GradientProgressBar
 import com.comicreader.app.ui.viewmodels.ComicReaderViewModel
+import com.comicreader.app.ui.viewmodels.RecommendationsViewModel
+import com.comicreader.app.data.recommend.DiscoverItem
 
 /**
- * Explorar: la biblioteca por secciones (seguir leyendo, recientes, favoritos)
- * y los catálogos OPDS (Komga, Calibre-Web…).
+ * Explorar: la biblioteca por secciones (seguir leyendo, recomendaciones,
+ * recientes, favoritos), «Descubrir» (títulos que no tienes) y los catálogos
+ * OPDS (Komga, Calibre-Web…).
  */
 @Composable
 fun ExploreScreen(
     viewModel: ComicReaderViewModel,
     onOpenCatalog: (OpdsServer) -> Unit,
-    opdsViewModel: OpdsViewModel = hiltViewModel()
+    onSearchCatalog: (OpdsServer, String) -> Unit,
+    opdsViewModel: OpdsViewModel = hiltViewModel(),
+    recommendations: RecommendationsViewModel = hiltViewModel()
 ) {
     val libraryState by viewModel.libraryState.collectAsState()
     val comics = libraryState.comics
@@ -50,6 +57,10 @@ fun ExploreScreen(
     val recent = remember(comics) { comics.sortedByDescending { it.addedTimestamp }.take(12) }
     val favorites = remember(comics) { comics.filter { it.isFavorite } }
     val open: (Comic) -> Unit = { viewModel.openComic(it) }
+    val recRows by recommendations.libraryRows.collectAsState()
+    val discover by recommendations.discover.collectAsState()
+    val catalogs by opdsViewModel.servers.collectAsState()
+    var discovered by remember { mutableStateOf<DiscoverItem?>(null) }
     MissingComicPrompt(viewModel)
 
     LazyColumn(
@@ -78,9 +89,22 @@ fun ExploreScreen(
             }
         }
         if (reading.isNotEmpty()) item { ComicRow("Seguir leyendo", reading, open) }
+        items(recRows) { row -> LibraryRecommendationRow(row, open) }
         if (recent.isNotEmpty()) item { ComicRow("Añadidos recientemente", recent, open) }
         if (favorites.isNotEmpty()) item { ComicRow("Favoritos", favorites, open) }
+        if (comics.isNotEmpty()) {
+            item { DiscoverSection(discover, onRefresh = recommendations::refreshDiscover, onSelect = { discovered = it }) }
+        }
         item { CatalogsSection(opdsViewModel, onOpen = onOpenCatalog) }
+    }
+
+    discovered?.let { item ->
+        DiscoverSheet(
+            item = item,
+            catalogs = catalogs,
+            onSearchCatalog = { server -> discovered = null; onSearchCatalog(server, item.query) },
+            onDismiss = { discovered = null }
+        )
     }
 }
 
@@ -103,7 +127,7 @@ private fun ComicRow(title: String, comics: List<Comic>, onOpen: (Comic) -> Unit
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun SmallCover(comic: Comic, onClick: () -> Unit) {
+internal fun SmallCover(comic: Comic, caption: String? = null, onClick: () -> Unit) {
     val glow = ComicVerse.glow(comic.coverSeedColor)
     val shape = RoundedCornerShape(3.dp)
     Column(
@@ -146,5 +170,14 @@ private fun SmallCover(comic: Comic, onClick: () -> Unit) {
             maxLines = 2,
             overflow = TextOverflow.Ellipsis
         )
+        caption?.let {
+            Text(
+                it,
+                style = MaterialTheme.typography.labelSmall,
+                color = ComicVerse.Fucsia,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
     }
 }
