@@ -6,6 +6,7 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.rememberScrollState
@@ -40,6 +41,7 @@ import com.comicreader.app.core.library.SeriesGrouper
 import com.comicreader.app.data.models.Comic
 import com.comicreader.app.data.models.ComicFormat
 import com.comicreader.app.data.preferences.LibraryLayout
+import com.comicreader.app.data.preferences.LibrarySection
 import com.comicreader.app.ui.theme.ComicVerse
 import com.comicreader.app.ui.theme.GradientProgressBar
 import com.comicreader.app.ui.theme.PrimaryButton
@@ -172,7 +174,10 @@ fun LibraryScreen(
             } else {
                 Column {
                     LibraryHeader(
-                        count = libraryState.comics.size,
+                        count = libraryState.countIn(libraryState.section),
+                        section = libraryState.section,
+                        sectionCounts = LibrarySection.entries.associateWith(libraryState::countIn),
+                        onSection = viewModel::setLibrarySection,
                         layout = libraryState.layout,
                         masonryAvailable = libraryState.masonryAvailable,
                         filter = filter,
@@ -193,7 +198,10 @@ fun LibraryScreen(
             }
         }
     ) { paddingValues ->
-        val comics = remember(libraryState.comics, filter) { libraryState.comics.filter(filter::matches) }
+        val section = libraryState.section
+        val comics = remember(libraryState.comics, filter, section) {
+            libraryState.comics.filter { section.matches(it.format) && filter.matches(it) }
+        }
         if (selecting) {
             SelectionList(
                 comics = selectable,
@@ -210,7 +218,14 @@ fun LibraryScreen(
         } else if (comics.isEmpty()) {
             Box(Modifier.padding(paddingValues).fillMaxSize(), contentAlignment = Alignment.Center) {
                 Text(
-                    "No hay cómics en «${filter.label}».",
+                    when {
+                        libraryState.countIn(section) == 0 -> when (section) {
+                            LibrarySection.COMICS -> "Aún no hay cómics (CBR, CBZ) en la biblioteca."
+                            LibrarySection.EBOOKS -> "Aún no hay ebooks (PDF, EPUB) en la biblioteca."
+                            LibrarySection.ALL -> "La biblioteca está vacía."
+                        }
+                        else -> "No hay ${section.noun(plural = true)} en «${filter.label}»."
+                    },
                     style = MaterialTheme.typography.bodyMedium,
                     color = ComicVerse.TextoSecundario
                 )
@@ -299,6 +314,9 @@ private fun SeriesPiles(
 @Composable
 private fun LibraryHeader(
     count: Int,
+    section: LibrarySection,
+    sectionCounts: Map<LibrarySection, Int>,
+    onSection: (LibrarySection) -> Unit,
     layout: LibraryLayout,
     masonryAvailable: Boolean,
     filter: LibraryFilter,
@@ -324,9 +342,9 @@ private fun LibraryHeader(
         Row(verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
                 SingleLineTitle("Biblioteca", style = MaterialTheme.typography.displaySmall)
-                if (count > 0) {
+                if (showFilters) {
                     Text(
-                        if (count == 1) "1 cómic" else "$count cómics",
+                        "$count ${section.noun(plural = count != 1)}",
                         style = MaterialTheme.typography.labelMedium,
                         color = ComicVerse.TextoSecundario
                     )
@@ -337,7 +355,7 @@ private fun LibraryHeader(
             OverflowMenu(
                 current = layout,
                 masonryAvailable = masonryAvailable,
-                canSelect = count > 0,
+                canSelect = showFilters,
                 onLayout = onLayout,
                 onSelect = onSelect,
                 internalCopies = internalCopies,
@@ -347,6 +365,12 @@ private fun LibraryHeader(
             )
         }
         if (showFilters) {
+            SectionTabs(
+                current = section,
+                counts = sectionCounts,
+                onSelect = onSection,
+                modifier = Modifier.padding(top = 10.dp, end = 12.dp)
+            )
             Row(
                 Modifier
                     .fillMaxWidth()
@@ -376,6 +400,64 @@ private fun LibraryHeader(
                         )
                     )
                 }
+            }
+        }
+    }
+}
+
+/** Nombre de lo que hay en cada sección, para el contador y los avisos. */
+private fun LibrarySection.noun(plural: Boolean): String = when (this) {
+    LibrarySection.COMICS -> if (plural) "cómics" else "cómic"
+    LibrarySection.EBOOKS -> if (plural) "ebooks" else "ebook"
+    LibrarySection.ALL -> if (plural) "títulos" else "título"
+}
+
+/** Pestañas Cómics / Ebooks / Todo, con cuántos títulos hay en cada una. */
+@Composable
+private fun SectionTabs(
+    current: LibrarySection,
+    counts: Map<LibrarySection, Int>,
+    onSelect: (LibrarySection) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Row(
+        modifier
+            .fillMaxWidth()
+            .clip(bevel(8.dp))
+            .background(ComicVerse.Tarjeta)
+            .padding(3.dp),
+        horizontalArrangement = Arrangement.spacedBy(3.dp)
+    ) {
+        LibrarySection.entries.forEach { s ->
+            val selected = s == current
+            Row(
+                Modifier
+                    .weight(1f)
+                    .height(38.dp)
+                    .clip(bevel(6.dp))
+                    .background(if (selected) Color(0xFF2E2142) else Color.Transparent)
+                    .clickable { onSelect(s) },
+                horizontalArrangement = Arrangement.Center,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Icon(
+                    when (s) {
+                        LibrarySection.COMICS -> Icons.Default.AutoStories
+                        LibrarySection.EBOOKS -> Icons.Default.MenuBook
+                        LibrarySection.ALL -> Icons.Default.CollectionsBookmark
+                    },
+                    contentDescription = null,
+                    tint = if (selected) ComicVerse.Fucsia else ComicVerse.TextoSecundario,
+                    modifier = Modifier.size(16.dp)
+                )
+                Spacer(Modifier.width(6.dp))
+                Text(
+                    "${s.label} ${counts[s] ?: 0}",
+                    style = MaterialTheme.typography.labelLarge,
+                    fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                    color = if (selected) ComicVerse.Texto else ComicVerse.TextoSecundario,
+                    maxLines = 1
+                )
             }
         }
     }

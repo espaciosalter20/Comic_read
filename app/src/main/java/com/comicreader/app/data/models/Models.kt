@@ -36,6 +36,9 @@ enum class ComicFormat(val extensions: List<String>) {
     PDF(listOf("pdf")),
     EPUB(listOf("epub")),
     IMAGE(listOf("jpg", "jpeg", "png", "webp", "gif"));
+
+    /** Libro electrónico (PDF, EPUB); el resto son cómics hechos de imágenes. */
+    val isEbook: Boolean get() = this == PDF || this == EPUB
     
     companion object {
         fun fromExtension(extension: String): ComicFormat? {
