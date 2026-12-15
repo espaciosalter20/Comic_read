@@ -6,7 +6,16 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.viewModels
+import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
@@ -27,6 +36,7 @@ import com.comicreader.app.ui.screens.ExploreScreen
 import com.comicreader.app.ui.screens.OpdsBrowserScreen
 import com.comicreader.app.ui.screens.MainNavigationBar
 import com.comicreader.app.ui.screens.MainTab
+import com.comicreader.app.ui.screens.SearchPill
 import androidx.navigation.compose.rememberNavController
 import com.comicreader.app.ui.screens.LibraryScreen
 import com.comicreader.app.ui.screens.OnboardingScreen
@@ -99,12 +109,43 @@ fun ComicReaderApp(viewModel: ComicReaderViewModel, metadataViewModel: MetadataV
         }
     }
 
+    // Búsqueda en la biblioteca: la lupa de la barra inferior abre una píldora flotante
+    var searchOpen by rememberSaveable { mutableStateOf(false) }
+    var searchQuery by rememberSaveable { mutableStateOf("") }
+    val closeSearch = { searchOpen = false; searchQuery = "" }
+    val searchVisible = searchOpen && currentTab == MainTab.LIBRARY
+    BackHandler(enabled = searchVisible) { closeSearch() }
+    // Al salir de la biblioteca (otra pestaña o el lector), la búsqueda se cierra
+    LaunchedEffect(currentTab) { if (currentTab != MainTab.LIBRARY && currentTab != null) closeSearch() }
+
     Scaffold(
         containerColor = MaterialTheme.colorScheme.background,
         contentWindowInsets = WindowInsets(0, 0, 0, 0),
         bottomBar = {
             // La barra inferior solo en las pestañas principales; el lector va a pantalla completa
-            if (currentTab != null) MainNavigationBar(current = currentTab, onSelect = selectTab)
+            if (currentTab != null) {
+                AnimatedContent(
+                    targetState = searchVisible,
+                    transitionSpec = {
+                        (fadeIn(tween(180)) + slideInVertically(tween(220)) { it / 2 }) togetherWith
+                            (fadeOut(tween(120)) + slideOutVertically(tween(180)) { it / 2 })
+                    },
+                    label = "barra o búsqueda"
+                ) { searching ->
+                    if (searching) {
+                        SearchPill(query = searchQuery, onQuery = { searchQuery = it }, onClose = closeSearch)
+                    } else {
+                        MainNavigationBar(
+                            current = currentTab,
+                            onSelect = selectTab,
+                            onSearch = {
+                                if (currentTab != MainTab.LIBRARY) selectTab(MainTab.LIBRARY)
+                                searchOpen = true
+                            }
+                        )
+                    }
+                }
+            }
         }
     ) { padding ->
     NavHost(
@@ -130,7 +171,9 @@ fun ComicReaderApp(viewModel: ComicReaderViewModel, metadataViewModel: MetadataV
                 onNavigateToReader = {
                     navController.navigate("reader") { launchSingleTop = true }
                 },
-                onOpenSettings = { selectTab(MainTab.SETTINGS) }
+                onOpenSettings = { selectTab(MainTab.SETTINGS) },
+                query = if (searchVisible) searchQuery else "",
+                onClearSearch = closeSearch
             )
         }
 
