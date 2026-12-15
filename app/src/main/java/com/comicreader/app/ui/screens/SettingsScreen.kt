@@ -46,6 +46,8 @@ fun SettingsScreen(viewModel: MetadataViewModel, onBack: (() -> Unit)?) {
                 .verticalScroll(rememberScrollState())
                 .padding(horizontal = 20.dp, vertical = 8.dp)
         ) {
+            SyncSettingsSection()
+            Spacer(Modifier.height(32.dp))
             Text("Metadatos en línea", style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.primary)
             Spacer(Modifier.height(8.dp))
             Row(verticalAlignment = Alignment.CenterVertically) {
