@@ -12,6 +12,8 @@ import com.comicreader.app.core.extractors.BookMetadataReader
 import com.comicreader.app.core.extractors.ComicInfoReader
 import com.comicreader.app.core.extractors.toComicInfo
 import com.comicreader.app.core.extractors.PageCache
+import com.comicreader.app.core.library.LibrarySearch
+import com.comicreader.app.core.library.SeriesGrouper
 import com.comicreader.app.core.reader.GuidedNavigation
 import com.comicreader.app.core.readingmode.ComicInfo
 import com.comicreader.app.core.readingmode.ReadingLayout
@@ -19,6 +21,7 @@ import com.comicreader.app.core.readingmode.ReadingLayoutDetector
 import com.comicreader.app.data.models.*
 import com.comicreader.app.data.metadata.MetadataRepository
 import com.comicreader.app.data.metadata.MetadataSyncer
+import com.comicreader.app.data.metadata.LookupStatus
 import com.comicreader.app.data.metadata.OnlineMetadata
 import com.comicreader.app.data.preferences.LibraryLayout
 import com.comicreader.app.data.preferences.LibrarySection
@@ -28,6 +31,7 @@ import com.comicreader.app.data.repository.ComicRepository
 import com.comicreader.app.data.repository.ImportProgress
 import com.comicreader.app.data.repository.LibraryImporter
 import dagger.hilt.android.lifecycle.HiltViewModel
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.FlowPreview
 import kotlinx.coroutines.Job
@@ -54,33 +58,62 @@ class ComicReaderViewModel @Inject constructor(
 ) : ViewModel() {
     
     private val sortOrder = MutableStateFlow(SortOrder.LAST_READ)
-    private val searchQuery = MutableStateFlow("")
     
     // Estado de la biblioteca, alimentado por Room
     val libraryState: StateFlow<LibraryState> = combine(
         sortOrder.flatMapLatest { order -> repository.observeComics(order) },
         sortOrder,
-        searchQuery,
         libraryPreferences.layout,
         libraryPreferences.section
-    ) { comics, order, query, layout, section ->
+    ) { comics, order, layout, section ->
         // El mosaico solo tiene sentido si hay portadas de proporciones distintas
         val masonryAvailable = comics.any { it.format == ComicFormat.PDF || it.format == ComicFormat.EPUB }
-        val visible = if (query.isBlank()) comics else comics.filter { it.title.contains(query, ignoreCase = true) }
         LibraryState(
             layout = if (layout == LibraryLayout.MASONRY && !masonryAvailable) LibraryLayout.GRID else layout,
             masonryAvailable = masonryAvailable,
-            comics = visible,
+            comics = comics,
             isLoading = false,
             internalCopies = comics.count(repository::isInternalCopy),
             missingCount = comics.count { it.isMissing },
             section = section,
-            ebookCount = visible.count { it.format.isEbook },
-            searchQuery = query,
+            ebookCount = comics.count { it.format.isEbook },
             sortOrder = order
         )
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), LibraryState(isLoading = true))
     
+    /**
+     * Lo que se busca de cada título con la lupa de la biblioteca: el título,
+     * el archivo, la carpeta y, si ya se encontraron en línea, serie, autores,
+     * editorial, año y géneros.
+     */
+    val searchIndex: StateFlow<List<LibrarySearch.Entry<Comic>>> = combine(
+        libraryState.map { it.comics }.distinctUntilChanged(),
+        metadataRepository.observeAll()
+    ) { comics, metadata ->
+        val byId = metadata.associateBy { it.comicId }
+        comics.map { comic -> LibrarySearch.entry(comic, searchFields(comic, byId[comic.id])) }
+    }.flowOn(Dispatchers.Default)
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
+
+    private fun searchFields(comic: Comic, online: OnlineMetadata?): Map<LibrarySearch.Field, String?> {
+        val file = File(comic.filePath)
+        val folder = comic.folder?.let { SeriesGrouper.folderSeriesName(File(it).name) }
+        val usable = online?.takeIf { it.status == LookupStatus.MATCHED || it.status == LookupStatus.CONFIRMED }
+        return mapOf(
+            LibrarySearch.Field.TITLE to comic.title,
+            LibrarySearch.Field.FILE to file.nameWithoutExtension.takeIf { it != comic.title },
+            LibrarySearch.Field.FOLDER to folder,
+            LibrarySearch.Field.SERIES to listOfNotNull(usable?.series, usable?.title?.takeIf { it != comic.title })
+                .distinct().joinToString(" · ").ifEmpty { null },
+            LibrarySearch.Field.WRITER to usable?.writers,
+            LibrarySearch.Field.ARTIST to usable?.artists,
+            LibrarySearch.Field.PUBLISHER to usable?.publisher,
+            LibrarySearch.Field.YEAR to usable?.year?.toString(),
+            LibrarySearch.Field.GENRE to usable?.genres,
+            LibrarySearch.Field.FORMAT to comic.format.name
+        )
+    }
+
     // Estado de lectura
     private val _readingState = MutableStateFlow<ReadingState?>(null)
     val readingState: StateFlow<ReadingState?> = _readingState.asStateFlow()
@@ -165,10 +198,6 @@ class ComicReaderViewModel @Inject constructor(
 
     fun setSortOrder(order: SortOrder) {
         sortOrder.value = order
-    }
-    
-    fun setSearchQuery(query: String) {
-        searchQuery.value = query
     }
     
     /**
@@ -638,7 +667,6 @@ data class ComicDetails(
 data class LibraryState(
     val comics: List<Comic> = emptyList(),
     val isLoading: Boolean = false,
-    val searchQuery: String = "",
     val sortOrder: SortOrder = SortOrder.TITLE,
     val layout: LibraryLayout = LibraryLayout.PILE,
     val masonryAvailable: Boolean = false,
