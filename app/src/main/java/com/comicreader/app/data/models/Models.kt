@@ -90,7 +90,6 @@ data class ReadingSettings(
     val backgroundColor: Int = 0xFF000000.toInt(),
     val keepScreenOn: Boolean = true,
     val showPageNumber: Boolean = true,
-    val panelZoomLevel: Float = 1.2f,
     val panelPadding: Float = 0.05f // Porcentaje de padding alrededor del panel
 )
 

@@ -1,5 +1,6 @@
 package com.comicreader.app.ui.viewmodels
 
+import android.graphics.RectF
 import android.net.Uri
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
@@ -11,6 +12,7 @@ import com.comicreader.app.core.extractors.BookMetadataReader
 import com.comicreader.app.core.extractors.ComicInfoReader
 import com.comicreader.app.core.extractors.toComicInfo
 import com.comicreader.app.core.extractors.PageCache
+import com.comicreader.app.core.reader.GuidedNavigation
 import com.comicreader.app.core.readingmode.ComicInfo
 import com.comicreader.app.core.readingmode.ReadingLayout
 import com.comicreader.app.core.readingmode.ReadingLayoutDetector
@@ -89,6 +91,20 @@ class ComicReaderViewModel @Inject constructor(
     fun setColorScript(enabled: Boolean) {
         viewModelScope.launch { appPreferences.setColorScript(enabled) }
     }
+
+    /** Lectura guiada: oscurecer lo que queda fuera de la viñeta actual. */
+    val panelSpotlight: StateFlow<Boolean> = appPreferences.panelSpotlight
+        .stateIn(viewModelScope, SharingStarted.Eagerly, true)
+
+    fun setPanelSpotlight(enabled: Boolean) {
+        viewModelScope.launch { appPreferences.setPanelSpotlight(enabled) }
+    }
+
+    /** Páginas cuya detección de viñetas está en marcha. */
+    private val detecting = mutableSetOf<Int>()
+
+    /** Cambia al cambiar la dirección: descarta detecciones hechas con la anterior. */
+    private var detectionGeneration = 0
     
     // Eventos de UI
     private val _uiEvents = MutableSharedFlow<UiEvent>()
@@ -116,7 +132,11 @@ class ComicReaderViewModel @Inject constructor(
             _readingState
                 .filterNotNull()
                 .filter { !it.isLoading && it.pages.isNotEmpty() && it.comic.id != 0L }
-                .map { Triple(it.comic.id, it.currentPage, it.currentPanel) }
+                .map {
+                    // «Última viñeta» aún sin resolver: se guarda la primera
+                    val panel = if (it.currentPanel == GuidedNavigation.LAST) 0 else it.currentPanel
+                    Triple(it.comic.id, it.currentPage, panel)
+                }
                 .distinctUntilChanged()
                 .debounce(PROGRESS_DEBOUNCE_MS)
                 .collect { (id, page, panel) -> repository.saveProgress(id, page, panel) }
@@ -274,13 +294,12 @@ class ComicReaderViewModel @Inject constructor(
                     is ExtractionResult.Success -> {
                         // El modo y la dirección se fijan antes de detectar viñetas,
                         // porque el orden de las viñetas depende de la dirección.
+                        // Las viñetas se detectan después, página a página y solo
+                        // en la lectura guiada (ensurePanels), para abrir rápido.
                         applyReadingLayout(comic, file, result.pages)
-                        
-                        val pages = if (_readingSettings.value.autoDetectPanels) {
-                            detectPanelsForPages(result.pages)
-                        } else {
-                            result.pages
-                        }
+                        detecting.clear()
+                        detectionGeneration++
+                        val pages = result.pages
                         
                         if (comic.totalPages != pages.size) {
                             repository.updateTotalPages(comic.id, pages.size)
@@ -290,8 +309,8 @@ class ComicReaderViewModel @Inject constructor(
                         }
                         
                         val startPage = comic.currentPage.coerceIn(0, (pages.size - 1).coerceAtLeast(0))
-                        val startPanel = comic.currentPanel
-                            .coerceIn(0, ((pages.getOrNull(startPage)?.panels?.size ?: 1) - 1).coerceAtLeast(0))
+                        // Se ajusta al número real de viñetas cuando se detectan
+                        val startPanel = comic.currentPanel.coerceAtLeast(0)
                         
                         _readingState.update { state ->
                             state?.copy(
@@ -363,36 +382,45 @@ class ComicReaderViewModel @Inject constructor(
     }
     
     /**
-     * Detecta paneles para todas las páginas
+     * Lectura guiada: detecta las viñetas de [pageIndex] y de sus vecinas si aún
+     * no se han detectado, para que el paso de página no tenga que esperar.
      */
-    private suspend fun detectPanelsForPages(pages: List<ComicPage>): List<ComicPage> {
-        val direction = _readingSettings.value.readingDirection
-        return pages.map { page ->
-            when (val result = panelDetector.detect(page.imagePath, page.width, page.height, direction)) {
-                is PanelDetectionResult.Success -> page.copy(panels = result.panels)
-                else -> page
-            }
-        }
+    fun ensurePanels(pageIndex: Int) {
+        for (index in listOf(pageIndex, pageIndex + 1, pageIndex - 1)) detectPanelsForPage(index)
     }
     
     /**
-     * Detecta paneles para una página específica (lazy loading)
+     * Detecta las viñetas de una página (una vez). Si falla, la página cuenta
+     * como una sola viñeta.
      */
     fun detectPanelsForPage(pageIndex: Int) {
+        val state = _readingState.value ?: return
+        if (!_readingSettings.value.autoDetectPanels) return
+        val page = state.pages.getOrNull(pageIndex) ?: return
+        if (page.panels.isNotEmpty() || !detecting.add(pageIndex)) return
+        val generation = detectionGeneration
+        val direction = _readingSettings.value.readingDirection
+        
         viewModelScope.launch {
-            val state = _readingState.value ?: return@launch
-            val page = state.pages.getOrNull(pageIndex) ?: return@launch
-            
-            if (page.panels.isNotEmpty()) return@launch // Ya detectados
-            
-            val result = panelDetector.detect(
-                page.imagePath, page.width, page.height, _readingSettings.value.readingDirection
-            )
-            if (result is PanelDetectionResult.Success) {
-                val updatedPages = state.pages.toMutableList()
-                updatedPages[pageIndex] = page.copy(panels = result.panels)
-                
-                _readingState.update { it?.copy(pages = updatedPages) }
+            val result = try {
+                panelDetector.detect(page.imagePath, page.width, page.height, direction)
+            } finally {
+                detecting.remove(pageIndex)
+            }
+            if (generation != detectionGeneration) return@launch
+            val panels = (result as? PanelDetectionResult.Success)?.panels?.takeIf { it.isNotEmpty() }
+                ?: listOf(Panel(0, RectF(0f, 0f, page.width.toFloat(), page.height.toFloat()), 0, 0f))
+            _readingState.update { current ->
+                current ?: return@update null
+                if (current.pages.getOrNull(pageIndex)?.imagePath != page.imagePath) return@update current
+                val pages = current.pages.toMutableList()
+                pages[pageIndex] = pages[pageIndex].copy(panels = panels)
+                current.copy(
+                    pages = pages,
+                    currentPanel = if (current.currentPage == pageIndex) {
+                        GuidedNavigation.resolve(current.currentPanel, panels.size)
+                    } else current.currentPanel
+                )
             }
         }
     }
@@ -421,45 +449,35 @@ class ComicReaderViewModel @Inject constructor(
         }
     }
     
+    /** Viñetas de una página, o null si aún no se han detectado. */
+    private fun ReadingState.panelCount(page: Int): Int? =
+        pages.getOrNull(page)?.panels?.size?.takeIf { it > 0 }
+    
     /**
-     * Navega al siguiente panel
+     * Navega a la siguiente viñeta (o a la primera de la página siguiente)
      */
     fun nextPanel() {
         _readingState.update { state ->
             state?.let {
-                val currentPage = it.pages.getOrNull(it.currentPage) ?: return@let it
-                val panelCount = currentPage.panels.size
-                
-                if (it.currentPanel < panelCount - 1) {
-                    // Siguiente panel en la misma página
-                    it.copy(currentPanel = it.currentPanel + 1)
-                } else if (it.currentPage < it.pages.size - 1) {
-                    // Primera panel de la siguiente página
-                    it.copy(currentPage = it.currentPage + 1, currentPanel = 0)
-                } else {
-                    it
-                }
+                val pos = GuidedNavigation.next(
+                    GuidedNavigation.Position(it.currentPage, it.currentPanel),
+                    it.pages.size
+                ) { page -> it.panelCount(page) }
+                it.copy(currentPage = pos.page, currentPanel = pos.panel)
             }
         }
     }
     
     /**
-     * Navega al panel anterior
+     * Navega a la viñeta anterior (o a la última de la página anterior)
      */
     fun previousPanel() {
         _readingState.update { state ->
             state?.let {
-                if (it.currentPanel > 0) {
-                    // Panel anterior en la misma página
-                    it.copy(currentPanel = it.currentPanel - 1)
-                } else if (it.currentPage > 0) {
-                    // Último panel de la página anterior
-                    val prevPage = it.pages.getOrNull(it.currentPage - 1)
-                    val lastPanel = (prevPage?.panels?.size ?: 1) - 1
-                    it.copy(currentPage = it.currentPage - 1, currentPanel = lastPanel.coerceAtLeast(0))
-                } else {
-                    it
-                }
+                val pos = GuidedNavigation.previous(
+                    GuidedNavigation.Position(it.currentPage, it.currentPanel)
+                ) { page -> it.panelCount(page) }
+                it.copy(currentPage = pos.page, currentPanel = pos.panel)
             }
         }
     }
@@ -471,7 +489,9 @@ class ComicReaderViewModel @Inject constructor(
         _readingState.update { state ->
             state?.let {
                 val validIndex = pageIndex.coerceIn(0, it.pages.size - 1)
-                it.copy(currentPage = validIndex, currentPanel = 0)
+                // Misma página (el paginador avisa al asentarse): conserva la viñeta
+                if (validIndex == it.currentPage) it
+                else it.copy(currentPage = validIndex, currentPanel = 0)
             }
         }
     }
@@ -496,11 +516,12 @@ class ComicReaderViewModel @Inject constructor(
             viewModelScope.launch { repository.setReadingDirection(id, direction) }
         }
         
-        // Re-detectar paneles con nueva dirección
-        viewModelScope.launch {
-            val state = _readingState.value ?: return@launch
-            val updatedPages = detectPanelsForPages(state.pages)
-            _readingState.update { it?.copy(pages = updatedPages) }
+        // El orden de las viñetas depende de la dirección: se vuelven a detectar
+        // (bajo demanda) con la nueva
+        detectionGeneration++
+        detecting.clear()
+        _readingState.update { state ->
+            state?.copy(pages = state.pages.map { it.copy(panels = emptyList()) })
         }
     }
     
@@ -509,6 +530,17 @@ class ComicReaderViewModel @Inject constructor(
      */
     fun setAutoDetectPanels(enabled: Boolean) {
         _readingSettings.update { it.copy(autoDetectPanels = enabled) }
+        if (!enabled) {
+            // Sin detección, la lectura guiada muestra páginas enteras
+            detectionGeneration++
+            detecting.clear()
+            _readingState.update { state ->
+                state?.copy(
+                    pages = state.pages.map { it.copy(panels = emptyList()) },
+                    currentPanel = 0
+                )
+            }
+        }
     }
     
     /**

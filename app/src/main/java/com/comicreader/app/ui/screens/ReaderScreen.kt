@@ -44,6 +44,7 @@ import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.positionChanged
 import androidx.compose.ui.layout.ContentScale
@@ -55,6 +56,7 @@ import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
 import coil.request.ImageRequest
 import com.comicreader.app.core.reader.PageGestures
+import com.comicreader.app.core.reader.PanelCamera
 import com.comicreader.app.data.models.*
 import com.comicreader.app.ui.theme.ComicVerse
 import com.comicreader.app.ui.theme.GradientProgressBar
@@ -73,6 +75,7 @@ fun ReaderScreen(
     val readingState by viewModel.readingState.collectAsState()
     val readingSettings by viewModel.readingSettings.collectAsState()
     val colorScript by viewModel.colorScript.collectAsState()
+    val panelSpotlight by viewModel.panelSpotlight.collectAsState()
     
     val state = readingState ?: return
     
@@ -116,7 +119,10 @@ fun ReaderScreen(
                     ReadingMode.PANEL -> PanelModeReader(
                         state = state,
                         settings = readingSettings,
-                        viewModel = viewModel,
+                        spotlight = panelSpotlight,
+                        onNextPanel = { viewModel.nextPanel() },
+                        onPreviousPanel = { viewModel.previousPanel() },
+                        onEnsurePanels = { viewModel.ensurePanels(it) },
                         onTap = { showControls = !showControls }
                     )
                     ReadingMode.CONTINUOUS -> ContinuousModeReader(
@@ -154,7 +160,9 @@ fun ReaderScreen(
                 onDismiss = { showSettingsSheet = false },
                 onReadingModeChange = { viewModel.setReadingMode(it) },
                 onDirectionChange = { viewModel.setReadingDirection(it) },
-                onAutoDetectChange = { viewModel.setAutoDetectPanels(it) }
+                onAutoDetectChange = { viewModel.setAutoDetectPanels(it) },
+                spotlight = panelSpotlight,
+                onSpotlightChange = { viewModel.setPanelSpotlight(it) }
             )
         }
     }
@@ -211,79 +219,119 @@ fun PageModeReader(
     }
 }
 
+/**
+ * Lectura guiada: la cámara va de una viñeta a la siguiente con un zoom
+ * animado. Al entrar en una página se ve primero entera y la cámara se acerca a
+ * su primera viñeta (o a la última si se retrocede). Tocar los lados o deslizar
+ * avanza y retrocede; mantener pulsado muestra la página entera.
+ */
 @Composable
 fun PanelModeReader(
     state: ReadingState,
     settings: ReadingSettings,
-    viewModel: ComicReaderViewModel,
+    spotlight: Boolean,
+    onNextPanel: () -> Unit,
+    onPreviousPanel: () -> Unit,
+    onEnsurePanels: (Int) -> Unit,
     onTap: () -> Unit
 ) {
-    val currentPage = state.pages.getOrNull(state.currentPage)
-    val currentPanel = currentPage?.panels?.getOrNull(state.currentPanel)
+    val page = state.pages.getOrNull(state.currentPage) ?: return
+    val panelsPending = page.panels.isEmpty()
     
-    var containerSize by remember { mutableStateOf(IntSize.Zero) }
+    // Detección bajo demanda: esta página y sus vecinas
+    LaunchedEffect(state.currentPage, panelsPending, settings.autoDetectPanels) {
+        onEnsurePanels(state.currentPage)
+    }
     
-    // Animación de transición
-    val animatedScale by animateFloatAsState(
-        targetValue = if (currentPanel != null) settings.panelZoomLevel else 1f,
-        animationSpec = spring(dampingRatio = 0.8f, stiffness = 300f),
-        label = "panelScale"
+    val imageW = page.width.toFloat()
+    val imageH = page.height.toFloat()
+    val fullPage = PanelCamera.fullPage(imageW, imageH)
+    val panel = page.panels.getOrNull(state.currentPanel)
+    
+    // Vista de página entera a petición (mantener pulsado); se quita al moverse
+    var overview by remember { mutableStateOf(false) }
+    LaunchedEffect(state.currentPage, state.currentPanel) { overview = false }
+    
+    val target = if (overview || panel == null) fullPage
+        else PanelCamera.Box(panel.bounds.left, panel.bounds.top, panel.bounds.right, panel.bounds.bottom)
+    
+    // La cámara interpola el encuadre (en píxeles de la imagen) de [from] a [to]
+    val progress = remember { Animatable(1f) }
+    var from by remember { mutableStateOf(fullPage) }
+    var to by remember { mutableStateOf(fullPage) }
+    var shownPage by remember { mutableStateOf<String?>(null) }
+    fun currentBox() = from.lerp(to, progress.value)
+    
+    LaunchedEffect(page.imagePath, target) {
+        val pageChanged = shownPage != page.imagePath
+        // En una página nueva se parte de la página entera; si no, de donde esté la cámara
+        from = if (pageChanged) fullPage else currentBox()
+        to = target
+        shownPage = page.imagePath
+        progress.snapTo(0f)
+        progress.animateTo(
+            1f,
+            tween(durationMillis = if (pageChanged) 700 else 450, easing = FastOutSlowInEasing)
+        )
+    }
+    
+    // Oscurece lo que queda fuera de la viñeta (no cuando se ve la página entera)
+    val dim by animateFloatAsState(
+        targetValue = if (spotlight && target != fullPage) 0.78f else 0f,
+        animationSpec = tween(350),
+        label = "panelSpotlight"
     )
     
-    val animatedOffsetX by animateFloatAsState(
-        targetValue = calculatePanelOffsetX(currentPanel, currentPage, containerSize),
-        animationSpec = spring(dampingRatio = 0.8f, stiffness = 300f),
-        label = "panelOffsetX"
-    )
+    val currentOnTap by rememberUpdatedState(onTap)
+    val currentNext by rememberUpdatedState(onNextPanel)
+    val currentPrevious by rememberUpdatedState(onPreviousPanel)
+    val direction by rememberUpdatedState(settings.readingDirection)
+    val swipeThreshold = with(LocalDensity.current) { 48.dp.toPx() }
     
-    val animatedOffsetY by animateFloatAsState(
-        targetValue = calculatePanelOffsetY(currentPanel, currentPage, containerSize),
-        animationSpec = spring(dampingRatio = 0.8f, stiffness = 300f),
-        label = "panelOffsetY"
-    )
-    
-    Box(
+    BoxWithConstraints(
         modifier = Modifier
             .fillMaxSize()
-            .onSizeChanged { containerSize = it }
+            .clipToBounds()
             .pointerInput(Unit) {
                 detectTapGestures(
                     onTap = { offset ->
-                        val width = containerSize.width
-                        when {
-                            offset.x < width * 0.3f -> viewModel.previousPanel()
-                            offset.x > width * 0.7f -> viewModel.nextPanel()
-                            else -> onTap()
+                        when (PageGestures.tapAction(offset.x, size.width.toFloat(), direction)) {
+                            PageGestures.TapAction.PREVIOUS_PAGE -> currentPrevious()
+                            PageGestures.TapAction.NEXT_PAGE -> currentNext()
+                            PageGestures.TapAction.TOGGLE_CONTROLS -> currentOnTap()
                         }
                     },
-                    onDoubleTap = {
-                        // Reset zoom
-                        viewModel.setReadingMode(ReadingMode.PAGE)
-                    }
+                    onLongPress = { overview = !overview }
                 )
             }
             .pointerInput(Unit) {
-                detectHorizontalDragGestures { _, dragAmount ->
-                    if (abs(dragAmount) > 50) {
-                        if (dragAmount > 0) {
-                            when (settings.readingDirection) {
-                                ReadingDirection.LEFT_TO_RIGHT -> viewModel.previousPanel()
-                                ReadingDirection.RIGHT_TO_LEFT -> viewModel.nextPanel()
-                            }
-                        } else {
-                            when (settings.readingDirection) {
-                                ReadingDirection.LEFT_TO_RIGHT -> viewModel.nextPanel()
-                                ReadingDirection.RIGHT_TO_LEFT -> viewModel.previousPanel()
-                            }
+                var total = 0f
+                detectHorizontalDragGestures(
+                    onDragStart = { total = 0f },
+                    onDragEnd = {
+                        if (abs(total) > swipeThreshold) {
+                            // Deslizar hacia la izquierda avanza (en manga, hacia la derecha)
+                            val forward = (total < 0) == (direction == ReadingDirection.LEFT_TO_RIGHT)
+                            if (forward) currentNext() else currentPrevious()
                         }
                     }
+                ) { change, dragAmount ->
+                    change.consume()
+                    total += dragAmount
                 }
             }
     ) {
-        if (currentPage != null) {
+        val viewW = constraints.maxWidth.toFloat()
+        val viewH = constraints.maxHeight.toFloat()
+        val fit = PanelCamera.fit(imageW, imageH, viewW, viewH)
+        // Resolución suficiente para ampliar sin que se vea borroso
+        val decodeSide = (maxOf(viewW, viewH) * 2.5f).toInt().coerceIn(1, 4096)
+        
+        key(page.imagePath) {
             AsyncImage(
                 model = ImageRequest.Builder(LocalContext.current)
-                    .data(currentPage.imagePath)
+                    .data(page.imagePath)
+                    .size(decodeSide, decodeSide)
                     .crossfade(true)
                     .build(),
                 contentDescription = "Página ${state.currentPage + 1}",
@@ -291,21 +339,50 @@ fun PanelModeReader(
                 modifier = Modifier
                     .fillMaxSize()
                     .graphicsLayer {
-                        scaleX = animatedScale
-                        scaleY = animatedScale
-                        translationX = animatedOffsetX
-                        translationY = animatedOffsetY
+                        if (imageW > 0f && imageH > 0f) {
+                            val viewport = PanelCamera.focus(imageW, imageH, viewW, viewH, currentBox())
+                            transformOrigin = TransformOrigin(0f, 0f)
+                            scaleX = viewport.scale
+                            scaleY = viewport.scale
+                            translationX = viewport.translationX
+                            translationY = viewport.translationY
+                        }
                     }
             )
-            
-            // Indicador de panel actual
-            if (currentPanel != null && currentPage.panels.size > 1) {
-                PanelIndicator(
-                    currentPanel = state.currentPanel,
-                    totalPanels = currentPage.panels.size,
-                    modifier = Modifier.align(Alignment.BottomCenter)
-                )
-            }
+        }
+        
+        if (imageW > 0f && imageH > 0f) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .drawBehind {
+                        if (dim <= 0f) return@drawBehind
+                        val box = currentBox()
+                        val viewport = PanelCamera.focus(imageW, imageH, viewW, viewH, box)
+                        val r = PanelCamera.toScreen(box, fit, viewport)
+                        val shade = Color.Black.copy(alpha = dim)
+                        val w = size.width
+                        val h = size.height
+                        drawRect(shade, Offset.Zero, androidx.compose.ui.geometry.Size(w, r.top.coerceIn(0f, h)))
+                        drawRect(shade, Offset(0f, r.bottom.coerceIn(0f, h)),
+                            androidx.compose.ui.geometry.Size(w, (h - r.bottom).coerceAtLeast(0f)))
+                        val top = r.top.coerceIn(0f, h)
+                        val bandH = (r.bottom.coerceIn(0f, h) - top).coerceAtLeast(0f)
+                        drawRect(shade, Offset(0f, top),
+                            androidx.compose.ui.geometry.Size(r.left.coerceIn(0f, w), bandH))
+                        drawRect(shade, Offset(r.right.coerceIn(0f, w), top),
+                            androidx.compose.ui.geometry.Size((w - r.right).coerceAtLeast(0f), bandH))
+                    }
+            )
+        }
+        
+        // Indicador de viñeta actual
+        if (panel != null && page.panels.size > 1) {
+            PanelIndicator(
+                currentPanel = state.currentPanel,
+                totalPanels = page.panels.size,
+                modifier = Modifier.align(Alignment.BottomCenter)
+            )
         }
     }
 }
@@ -713,7 +790,9 @@ fun SettingsBottomSheet(
     onDismiss: () -> Unit,
     onReadingModeChange: (ReadingMode) -> Unit,
     onDirectionChange: (ReadingDirection) -> Unit,
-    onAutoDetectChange: (Boolean) -> Unit
+    onAutoDetectChange: (Boolean) -> Unit,
+    spotlight: Boolean,
+    onSpotlightChange: (Boolean) -> Unit
 ) {
     ModalBottomSheet(
         onDismissRequest = onDismiss
@@ -777,6 +856,26 @@ fun SettingsBottomSheet(
                 Switch(
                     checked = settings.autoDetectPanels,
                     onCheckedChange = onAutoDetectChange
+                )
+            }
+            
+            // Lectura guiada: foco en la viñeta
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text("Oscurecer fuera de la viñeta")
+                    Text(
+                        "En la lectura viñeta a viñeta. Mantén pulsado para ver la página entera.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+                Switch(
+                    checked = spotlight,
+                    onCheckedChange = onSpotlightChange
                 )
             }
             
@@ -849,33 +948,4 @@ fun ErrorView(message: String, onRetry: () -> Unit) {
             }
         }
     }
-}
-
-// Funciones de cálculo para la animación del panel
-private fun calculatePanelOffsetX(
-    panel: Panel?,
-    page: ComicPage?,
-    containerSize: IntSize
-): Float {
-    if (panel == null || page == null || containerSize.width == 0) return 0f
-    
-    val scaleX = containerSize.width.toFloat() / page.width
-    val panelCenterX = panel.bounds.centerX() * scaleX
-    val screenCenterX = containerSize.width / 2f
-    
-    return screenCenterX - panelCenterX
-}
-
-private fun calculatePanelOffsetY(
-    panel: Panel?,
-    page: ComicPage?,
-    containerSize: IntSize
-): Float {
-    if (panel == null || page == null || containerSize.height == 0) return 0f
-    
-    val scaleY = containerSize.height.toFloat() / page.height
-    val panelCenterY = panel.bounds.centerY() * scaleY
-    val screenCenterY = containerSize.height / 2f
-    
-    return screenCenterY - panelCenterY
 }

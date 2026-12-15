@@ -22,6 +22,7 @@ class AppPreferences @Inject constructor(
     private val onboardingDoneKey = booleanPreferencesKey("onboarding_done")
     private val autoMetadataKey = booleanPreferencesKey("auto_metadata")
     private val colorScriptKey = booleanPreferencesKey("color_script")
+    private val panelSpotlightKey = booleanPreferencesKey("panel_spotlight")
 
     val onboardingDone: Flow<Boolean> = context.appDataStore.data.map { it[onboardingDoneKey] ?: false }
     val autoMetadata: Flow<Boolean> = context.appDataStore.data.map { it[autoMetadataKey] ?: true }
@@ -31,6 +32,13 @@ class AppPreferences @Inject constructor(
 
     suspend fun setColorScript(enabled: Boolean) {
         context.appDataStore.edit { it[colorScriptKey] = enabled }
+    }
+
+    /** Lectura guiada: oscurecer el resto de la página alrededor de la viñeta. */
+    val panelSpotlight: Flow<Boolean> = context.appDataStore.data.map { it[panelSpotlightKey] ?: true }
+
+    suspend fun setPanelSpotlight(enabled: Boolean) {
+        context.appDataStore.edit { it[panelSpotlightKey] = enabled }
     }
 
     suspend fun setOnboardingDone() {
