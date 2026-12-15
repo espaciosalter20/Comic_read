@@ -6,6 +6,7 @@ import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
+import com.comicreader.app.data.models.ComicFormat
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
@@ -24,6 +25,19 @@ enum class LibraryLayout {
     MASONRY
 }
 
+/** Sección de la biblioteca: cómics (CBR, CBZ, ZIP, RAR, imágenes) o ebooks (PDF, EPUB). */
+enum class LibrarySection(val label: String) {
+    COMICS("Cómics"),
+    EBOOKS("Ebooks"),
+    ALL("Todo");
+
+    fun matches(format: ComicFormat): Boolean = when (this) {
+        COMICS -> !format.isEbook
+        EBOOKS -> format.isEbook
+        ALL -> true
+    }
+}
+
 private val Context.libraryDataStore: DataStore<Preferences> by preferencesDataStore(name = "library")
 
 @Singleton
@@ -38,5 +52,16 @@ class LibraryPreferences @Inject constructor(
 
     suspend fun setLayout(layout: LibraryLayout) {
         context.libraryDataStore.edit { it[layoutKey] = layout.name }
+    }
+
+    private val sectionKey = stringPreferencesKey("section")
+
+    /** Última sección elegida; por defecto, los cómics. */
+    val section: Flow<LibrarySection> = context.libraryDataStore.data.map { prefs ->
+        prefs[sectionKey]?.let { runCatching { LibrarySection.valueOf(it) }.getOrNull() } ?: LibrarySection.COMICS
+    }
+
+    suspend fun setSection(section: LibrarySection) {
+        context.libraryDataStore.edit { it[sectionKey] = section.name }
     }
 }

@@ -21,6 +21,7 @@ import com.comicreader.app.data.metadata.MetadataRepository
 import com.comicreader.app.data.metadata.MetadataSyncer
 import com.comicreader.app.data.metadata.OnlineMetadata
 import com.comicreader.app.data.preferences.LibraryLayout
+import com.comicreader.app.data.preferences.LibrarySection
 import com.comicreader.app.data.preferences.LibraryPreferences
 import com.comicreader.app.data.preferences.AppPreferences
 import com.comicreader.app.data.repository.ComicRepository
@@ -60,17 +61,20 @@ class ComicReaderViewModel @Inject constructor(
         sortOrder.flatMapLatest { order -> repository.observeComics(order) },
         sortOrder,
         searchQuery,
-        libraryPreferences.layout
-    ) { comics, order, query, layout ->
+        libraryPreferences.layout,
+        libraryPreferences.section
+    ) { comics, order, query, layout, section ->
         // El mosaico solo tiene sentido si hay portadas de proporciones distintas
         val masonryAvailable = comics.any { it.format == ComicFormat.PDF || it.format == ComicFormat.EPUB }
+        val visible = if (query.isBlank()) comics else comics.filter { it.title.contains(query, ignoreCase = true) }
         LibraryState(
             layout = if (layout == LibraryLayout.MASONRY && !masonryAvailable) LibraryLayout.GRID else layout,
             masonryAvailable = masonryAvailable,
-            comics = if (query.isBlank()) comics
-                     else comics.filter { it.title.contains(query, ignoreCase = true) },
+            comics = visible,
             isLoading = false,
             internalCopies = comics.count(repository::isInternalCopy),
+            section = section,
+            ebookCount = visible.count { it.format.isEbook },
             searchQuery = query,
             sortOrder = order
         )
@@ -147,6 +151,10 @@ class ComicReaderViewModel @Inject constructor(
         viewModelScope.launch { libraryPreferences.setLayout(layout) }
     }
     
+    fun setLibrarySection(section: LibrarySection) {
+        viewModelScope.launch { libraryPreferences.setSection(section) }
+    }
+
     fun setSortOrder(order: SortOrder) {
         sortOrder.value = order
     }
@@ -597,8 +605,20 @@ data class LibraryState(
     val layout: LibraryLayout = LibraryLayout.PILE,
     val masonryAvailable: Boolean = false,
     /** Títulos que aún se leen desde una copia guardada en la app. */
-    val internalCopies: Int = 0
-)
+    val internalCopies: Int = 0,
+    /** Sección elegida: cómics, ebooks o todo. */
+    val section: LibrarySection = LibrarySection.COMICS,
+    /** Cuántos títulos de toda la biblioteca son ebooks (PDF/EPUB). */
+    val ebookCount: Int = 0
+) {
+    val comicCount: Int get() = comics.size - ebookCount
+
+    fun countIn(section: LibrarySection): Int = when (section) {
+        LibrarySection.COMICS -> comicCount
+        LibrarySection.EBOOKS -> ebookCount
+        LibrarySection.ALL -> comics.size
+    }
+}
 
 enum class SortOrder {
     TITLE,
