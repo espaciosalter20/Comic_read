@@ -10,8 +10,8 @@ import com.comicreader.app.data.metadata.SeriesAlias
 import com.comicreader.app.data.metadata.SeriesAliasDao
 
 @Database(
-    entities = [ComicEntity::class, OnlineMetadata::class, ExcludedFile::class, SeriesAlias::class],
-    version = 10,
+    entities = [ComicEntity::class, OnlineMetadata::class, ExcludedFile::class, SeriesAlias::class, ComicTags::class],
+    version = 11,
     exportSchema = true
 )
 abstract class AppDatabase : RoomDatabase() {
@@ -19,6 +19,7 @@ abstract class AppDatabase : RoomDatabase() {
     abstract fun onlineMetadataDao(): OnlineMetadataDao
     abstract fun excludedFileDao(): ExcludedFileDao
     abstract fun seriesAliasDao(): SeriesAliasDao
+    abstract fun comicTagsDao(): ComicTagsDao
 
     companion object {
         const val NAME = "comicverse.db"
@@ -89,6 +90,18 @@ abstract class AppDatabase : RoomDatabase() {
             override fun migrate(db: SupportSQLiteDatabase) {
                 db.execSQL("ALTER TABLE `comics` ADD COLUMN `fileSize` INTEGER")
                 db.execSQL("ALTER TABLE `comics` ADD COLUMN `fingerprint` TEXT")
+            }
+        }
+
+        /** v11: autores y géneros leídos de cada archivo, para las recomendaciones. */
+        val MIGRATION_10_11 = object : Migration(10, 11) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    "CREATE TABLE IF NOT EXISTS `comic_tags` (`comicId` INTEGER NOT NULL, `series` TEXT, " +
+                        "`writers` TEXT, `artists` TEXT, `genres` TEXT, `publisher` TEXT, " +
+                        "`scannedAt` INTEGER NOT NULL, PRIMARY KEY(`comicId`), " +
+                        "FOREIGN KEY(`comicId`) REFERENCES `comics`(`id`) ON UPDATE NO ACTION ON DELETE CASCADE)"
+                )
             }
         }
 

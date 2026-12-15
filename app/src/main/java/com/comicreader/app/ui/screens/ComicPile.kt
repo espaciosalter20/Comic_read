@@ -94,13 +94,6 @@ private fun alphaAt(depth: Float) = (VISIBLE_BEHIND + 1f - depth).coerceIn(0f, 1
 private fun dimAt(depth: Float) =
     if (depth < 1f) lerp(0f, 0.35f, depth) else (0.28f + 0.07f * depth).coerceAtMost(0.75f)
 
-/** Fracción leída (0..1). En EPUB, currentPage guarda el porcentaje. */
-internal fun Comic.readFraction(): Float {
-    if (totalPages <= 0 || lastReadTimestamp == 0L) return 0f
-    val read = if (format == ComicFormat.EPUB) currentPage else currentPage + 1
-    return (read.toFloat() / totalPages).coerceIn(0f, 1f)
-}
-
 internal fun Comic.readingStatus(): String {
     val f = readFraction()
     return when {

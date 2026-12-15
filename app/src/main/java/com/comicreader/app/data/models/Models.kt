@@ -25,7 +25,14 @@ data class Comic(
     val folder: String? = null,
     /** true si el archivo ya no está en [filePath] (movido, renombrado o SD sin montar). */
     val isMissing: Boolean = false
-)
+) {
+    /** Fracción leída (0..1). En EPUB, currentPage guarda el porcentaje. */
+    fun readFraction(): Float {
+        if (totalPages <= 0 || lastReadTimestamp == 0L) return 0f
+        val read = if (format == ComicFormat.EPUB) currentPage else currentPage + 1
+        return (read.toFloat() / totalPages).coerceIn(0f, 1f)
+    }
+}
 
 /**
  * Formatos de archivo soportados

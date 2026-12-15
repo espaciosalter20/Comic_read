@@ -24,6 +24,14 @@ interface MetronApi {
     @GET("issue/{id}/")
     suspend fun issue(@Path("id") id: Long): Response<MetronIssue>
 
+    /** Creadores por nombre (para las recomendaciones «Más de…»). */
+    @GET("creator/")
+    suspend fun searchCreators(@Query("name") name: String): Response<MetronPage<MetronNamed>>
+
+    /** Series en las que ha trabajado un creador. */
+    @GET("series/")
+    suspend fun seriesByCreator(@Query("creator_id") creatorId: Long): Response<MetronPage<MetronSeriesSummary>>
+
     /** Petición mínima para comprobar las credenciales. */
     @GET("publisher/")
     suspend fun ping(@Query("page") page: Int = 1): Response<MetronPage<MetronNamed>>
@@ -54,7 +62,18 @@ data class MetronIssueSummary(
     val image: String? = null
 )
 
+data class MetronSeriesSummary(
+    val id: Long,
+    /** Nombre con el volumen y el año, p. ej. «Saga (2012)». */
+    val series: String? = null,
+    @SerializedName("year_began") val yearBegan: Int? = null,
+    @SerializedName("issue_count") val issueCount: Int? = null,
+    val publisher: MetronNamed? = null
+)
+
 data class MetronCredit(
+    /** Id del creador. */
+    val id: Long? = null,
     val creator: String? = null,
     val role: List<MetronNamed>? = null
 )
