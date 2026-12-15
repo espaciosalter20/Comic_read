@@ -56,6 +56,11 @@ class LibraryImporter @Inject constructor(
     /** Carpeta del almacenamiento leída directamente (con acceso a todos los archivos). */
     fun importDirectory(dir: File) = start { scanDirectory(dir) }
 
+    /** Carpeta Descargas del teléfono, con sus subcarpetas. */
+    fun importDownloads() = importDirectory(
+        android.os.Environment.getExternalStoragePublicDirectory(android.os.Environment.DIRECTORY_DOWNLOADS)
+    )
+
     fun cancel() {
         job?.cancel()
     }

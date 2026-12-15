@@ -132,6 +132,9 @@ fun LibraryScreen(
     ) { uri: Uri? -> uri?.let { viewModel.importFolder(it) } }
     val openFolder = { folderPickerLauncher.launch(null) }
 
+    // Descargas: el selector no la permite, se lee con acceso a todos los archivos
+    val openDownloads = rememberImportDownloads(onGranted = viewModel::importDownloads)
+
     if (confirmRemove) {
         RemoveTitlesDialog(
             count = selected.size,
@@ -173,6 +176,7 @@ fun LibraryScreen(
                         onLayout = viewModel::setLibraryLayout,
                         onAddFiles = openFile,
                         onAddFolder = openFolder,
+                        onAddDownloads = openDownloads,
                         onSelect = { selecting = true },
                         onClearCache = viewModel::clearCache,
                         onOpenSettings = onOpenSettings
@@ -262,6 +266,7 @@ private fun LibraryHeader(
     onLayout: (LibraryLayout) -> Unit,
     onAddFiles: () -> Unit,
     onAddFolder: () -> Unit,
+    onAddDownloads: () -> Unit,
     onSelect: () -> Unit,
     onClearCache: () -> Unit,
     onOpenSettings: () -> Unit
@@ -284,7 +289,7 @@ private fun LibraryHeader(
                     )
                 }
             }
-            AddMenu(onAddFiles = onAddFiles, onAddFolder = onAddFolder)
+            AddMenu(onAddFiles = onAddFiles, onAddFolder = onAddFolder, onAddDownloads = onAddDownloads)
             LayoutSwitch(current = layout, onSelect = onLayout)
             OverflowMenu(
                 current = layout,

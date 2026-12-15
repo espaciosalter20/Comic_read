@@ -163,6 +163,9 @@ class ComicReaderViewModel @Inject constructor(
         }
     }
     
+    /** Importa Descargas (requiere acceso a todos los archivos). */
+    fun importDownloads() = importer.importDownloads()
+    
     fun cancelImport() = importer.cancel()
     
     fun toggleFavorite(comic: Comic) {

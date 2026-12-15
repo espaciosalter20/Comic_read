@@ -1,5 +1,14 @@
 package com.comicreader.app.ui.screens
 
+import android.Manifest
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.net.Uri
+import android.os.Build
+import android.os.Environment
+import android.provider.Settings
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
@@ -18,6 +27,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
+import androidx.core.content.ContextCompat
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -219,6 +230,62 @@ fun RemoveTitlesDialog(count: Int, onConfirm: () -> Unit, onDismiss: () -> Unit)
     )
 }
 
+/**
+ * Pide el permiso para leer Descargas y la importa. Android 11+ usa «acceso a
+ * todos los archivos» (pantalla de Ajustes); versiones anteriores, el permiso
+ * de lectura normal.
+ */
+@Composable
+fun rememberImportDownloads(onGranted: () -> Unit): () -> Unit {
+    val context = LocalContext.current
+    var showRationale by remember { mutableStateOf(false) }
+    val hasAccess = {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) Environment.isExternalStorageManager()
+        else ContextCompat.checkSelfPermission(context, Manifest.permission.READ_EXTERNAL_STORAGE) ==
+            PackageManager.PERMISSION_GRANTED
+    }
+    val settingsLauncher = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) {
+        if (hasAccess()) onGranted()
+    }
+    val permissionLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        if (granted) onGranted()
+    }
+    if (showRationale) {
+        AlertDialog(
+            onDismissRequest = { showRationale = false },
+            title = { Text("Acceso a Descargas") },
+            text = {
+                Text(
+                    "Android no deja elegir la carpeta Descargas en el selector. Para importarla " +
+                        "completa, activa «Permitir acceso para gestionar todos los archivos» para " +
+                        "ComicVerse. Solo se leen cómics y libros; nada se borra ni se modifica."
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    showRationale = false
+                    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) return@TextButton
+                    val intent = Intent(
+                        Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION,
+                        Uri.parse("package:${context.packageName}")
+                    )
+                    runCatching { settingsLauncher.launch(intent) }.onFailure {
+                        settingsLauncher.launch(Intent(Settings.ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION))
+                    }
+                }) { Text("Ir a Ajustes") }
+            },
+            dismissButton = { TextButton(onClick = { showRationale = false }) { Text("Cancelar") } }
+        )
+    }
+    return {
+        when {
+            hasAccess() -> onGranted()
+            Build.VERSION.SDK_INT >= Build.VERSION_CODES.R -> showRationale = true
+            else -> permissionLauncher.launch(Manifest.permission.READ_EXTERNAL_STORAGE)
+        }
+    }
+}
+
 /** Barra de avance de una importación de carpeta o de varios archivos. */
 @Composable
 fun ImportProgressBar(progress: ImportProgress, onCancel: () -> Unit) {
@@ -262,7 +329,7 @@ fun ImportProgressBar(progress: ImportProgress, onCancel: () -> Unit) {
 
 /** Menú del botón «+»: un archivo o varios, o una carpeta entera. */
 @Composable
-fun AddMenu(onAddFiles: () -> Unit, onAddFolder: () -> Unit) {
+fun AddMenu(onAddFiles: () -> Unit, onAddFolder: () -> Unit, onAddDownloads: () -> Unit) {
     var expanded by remember { mutableStateOf(false) }
     Box {
         IconButton(onClick = { expanded = true }) {
@@ -278,6 +345,11 @@ fun AddMenu(onAddFiles: () -> Unit, onAddFolder: () -> Unit) {
                 text = { Text("Agregar carpeta") },
                 leadingIcon = { Icon(Icons.Default.CreateNewFolder, contentDescription = null) },
                 onClick = { expanded = false; onAddFolder() }
+            )
+            DropdownMenuItem(
+                text = { Text("Agregar Descargas") },
+                leadingIcon = { Icon(Icons.Default.Download, contentDescription = null) },
+                onClick = { expanded = false; onAddDownloads() }
             )
         }
     }
