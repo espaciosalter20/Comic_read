@@ -5,6 +5,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Explore
+import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.automirrored.filled.LibraryBooks
 import androidx.compose.material3.HorizontalDivider
@@ -32,9 +33,12 @@ enum class MainTab(val route: String, val label: String, val icon: ImageVector) 
     }
 }
 
-/** Barra inferior Biblioteca / Explorar / Ajustes. */
+/**
+ * Barra inferior Biblioteca / Buscar / Explorar / Ajustes. «Buscar» no es una
+ * pestaña: abre la píldora de búsqueda sobre la biblioteca.
+ */
 @Composable
-fun MainNavigationBar(current: MainTab, onSelect: (MainTab) -> Unit) {
+fun MainNavigationBar(current: MainTab, onSelect: (MainTab) -> Unit, onSearch: () -> Unit) {
     Column(
         Modifier
             .fillMaxWidth()
@@ -49,27 +53,38 @@ fun MainNavigationBar(current: MainTab, onSelect: (MainTab) -> Unit) {
             horizontalArrangement = Arrangement.SpaceAround,
             verticalAlignment = Alignment.CenterVertically
         ) {
-            MainTab.entries.forEach { tab ->
-                val selected = tab == current
-                val color = if (selected) ComicVerse.Fucsia else ComicVerse.TextoSecundario
-                Column(
-                    Modifier
-                        .widthIn(min = 72.dp)
-                        .fillMaxHeight()
-                        .clickable(role = Role.Tab, onClick = { onSelect(tab) }),
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.Center
-                ) {
-                    Icon(tab.icon, contentDescription = null, tint = color, modifier = Modifier.size(24.dp))
-                    Spacer(Modifier.height(3.dp))
-                    Text(
-                        tab.label,
-                        style = MaterialTheme.typography.labelSmall,
-                        fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
-                        color = color
-                    )
-                }
-            }
+            NavItem(MainTab.LIBRARY.label, MainTab.LIBRARY.icon, current == MainTab.LIBRARY) { onSelect(MainTab.LIBRARY) }
+            NavItem("Buscar", Icons.Default.Search, selected = false, role = Role.Button, onClick = onSearch)
+            NavItem(MainTab.EXPLORE.label, MainTab.EXPLORE.icon, current == MainTab.EXPLORE) { onSelect(MainTab.EXPLORE) }
+            NavItem(MainTab.SETTINGS.label, MainTab.SETTINGS.icon, current == MainTab.SETTINGS) { onSelect(MainTab.SETTINGS) }
         }
+    }
+}
+
+@Composable
+private fun NavItem(
+    label: String,
+    icon: ImageVector,
+    selected: Boolean,
+    role: Role = Role.Tab,
+    onClick: () -> Unit
+) {
+    val color = if (selected) ComicVerse.Fucsia else ComicVerse.TextoSecundario
+    Column(
+        Modifier
+            .widthIn(min = 72.dp)
+            .fillMaxHeight()
+            .clickable(role = role, onClick = onClick),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.Center
+    ) {
+        Icon(icon, contentDescription = null, tint = color, modifier = Modifier.size(24.dp))
+        Spacer(Modifier.height(3.dp))
+        Text(
+            label,
+            style = MaterialTheme.typography.labelSmall,
+            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+            color = color
+        )
     }
 }

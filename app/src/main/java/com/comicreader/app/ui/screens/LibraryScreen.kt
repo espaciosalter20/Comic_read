@@ -84,7 +84,10 @@ fun LibraryScreen(
     viewModel: ComicReaderViewModel,
     metadataViewModel: MetadataViewModel,
     onNavigateToReader: () -> Unit,
-    onOpenSettings: () -> Unit
+    onOpenSettings: () -> Unit,
+    /** Lo escrito en la píldora de búsqueda de la barra inferior. */
+    query: String = "",
+    onClearSearch: () -> Unit = {}
 ) {
     val libraryState by viewModel.libraryState.collectAsState()
     val details by viewModel.details.collectAsState()
@@ -92,8 +95,7 @@ fun LibraryScreen(
     val metronUser by metadataViewModel.metronUser.collectAsState()
     var filter by rememberSaveable { mutableStateOf(LibraryFilter.ALL) }
     val searchIndex by viewModel.searchIndex.collectAsState()
-    // Lupa: busca en toda la biblioteca, sin importar la pestaña ni el filtro
-    var query by rememberSaveable { mutableStateOf("") }
+    // Lupa de la barra inferior: busca en toda la biblioteca, sin importar la pestaña ni el filtro
     val searching = query.isNotBlank()
     val hits by produceState(emptyList<LibrarySearch.Hit<Comic>>(), searchIndex, query) {
         value = withContext(Dispatchers.Default) { LibrarySearch.search(searchIndex, query) { it.title } }
@@ -107,7 +109,6 @@ fun LibraryScreen(
     var confirmRemove by remember { mutableStateOf(false) }
     val exitSelection = { selecting = false; selected = emptySet() }
     BackHandler(enabled = selecting) { exitSelection() }
-    BackHandler(enabled = searching && !selecting) { query = "" }
 
     details?.let { d ->
         // Capa 2: la ficha se abre sobre la biblioteca
@@ -197,7 +198,6 @@ fun LibraryScreen(
                     LibraryHeader(
                         count = libraryState.countIn(libraryState.section),
                         query = query,
-                        onQuery = { query = it },
                         resultCount = hits.size,
                         section = libraryState.section,
                         sectionCounts = LibrarySection.entries.associateWith(libraryState::countIn),
@@ -234,7 +234,7 @@ fun LibraryScreen(
                 query = query,
                 onOpen = { viewModel.openComic(it) },
                 onDetails = viewModel::showDetails,
-                onClear = { query = "" },
+                onClear = onClearSearch,
                 modifier = Modifier.padding(paddingValues).fillMaxSize()
             )
         } else if (selecting) {
@@ -350,7 +350,6 @@ private fun SeriesPiles(
 private fun LibraryHeader(
     count: Int,
     query: String,
-    onQuery: (String) -> Unit,
     resultCount: Int,
     section: LibrarySection,
     sectionCounts: Map<LibrarySection, Int>,
@@ -424,13 +423,6 @@ private fun LibraryHeader(
                 onSearchMoved = onSearchMoved,
                 onClearCache = onClearCache,
                 onOpenSettings = onOpenSettings
-            )
-        }
-        if (showFilters) {
-            LibrarySearchField(
-                query = query,
-                onQuery = onQuery,
-                modifier = Modifier.padding(top = 10.dp, end = 12.dp)
             )
         }
         if (showFilters && query.isBlank()) {
