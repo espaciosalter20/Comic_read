@@ -51,7 +51,7 @@ Este documento recoge el diseño original de la aplicación (definido en el proy
 | Ficha de metadatos (capa 2) | Bottom sheet | Hecho: ComicInfo.xml (serie, autores, sinopsis...) y datos del archivo, con los colores de la portada |
 | Metadatos en línea | Rellenar lo que falta | Hecho: si el archivo no trae ComicInfo.xml se busca en segundo plano en Metron (cómic, cuenta gratuita, credenciales cifradas con Keystore) o AniList (manga y webtoon, sin cuenta), con caché en Room, límites de peticiones y botón «Buscar datos» para elegir la coincidencia |
 | Metadatos de libros (EPUB y PDF) | Datos del archivo y en línea | Hecho: content.opf del EPUB y propiedades del PDF, ISBN buscado en las primeras y últimas páginas, nombre del archivo como último recurso; se completa con Open Library y, de respaldo, Google Books (clave opcional en Ajustes) |
-| OPDS | Komga, Kavita, Ubooquity | Pendiente |
+| OPDS | Komga, Kavita, Calibre-Web, Ubooquity (OPDS 1.x: navegar, buscar, descargar) | Hecho (sin streaming página a página) |
 | Funciones diferenciadoras 1 a 7 | | Pendientes |
 
 ## Orden sugerido
