@@ -7,6 +7,8 @@ import android.net.Uri
 import android.provider.OpenableColumns
 import com.comicreader.app.core.color.extractPalette
 import com.comicreader.app.core.extractors.CoverExtractor
+import com.comicreader.app.core.library.FileFingerprint
+import com.comicreader.app.core.library.RelocationMatcher
 import com.comicreader.app.data.local.ComicDao
 import com.comicreader.app.data.local.ComicEntity
 import com.comicreader.app.data.local.ExcludedFile
@@ -20,6 +22,7 @@ import com.comicreader.app.ui.viewmodels.SortOrder
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.withContext
 import java.io.File
@@ -51,10 +54,13 @@ class ComicRepository @Inject constructor(
             list.map { e ->
                 // Títulos anteriores a la v8: la carpeta sale de la ruta si no es una copia interna
                 val folder = e.folder ?: File(e.filePath).parentFile?.takeIf { it != libraryDir }?.name
-                e.toModel().copy(folder = folder)
+                // Un stat por título: barato, y marca los que se movieron o están en una SD sin montar
+                e.toModel().copy(folder = folder, isMissing = !File(e.filePath).exists())
             }
-        }
+        }.flowOn(Dispatchers.IO)
     }
+
+    fun hasAllFilesAccess(): Boolean = StorageAccess.hasAllFilesAccess(context)
 
     suspend fun getComic(id: Long): Comic? = dao.getById(id)?.toModel()
 
@@ -71,6 +77,7 @@ class ComicRepository @Inject constructor(
                 return@runCatching when (val outcome = registerInPlace(file, folderName = null, skipExcluded = false)) {
                     is ImportOutcome.Added -> outcome.comic
                     is ImportOutcome.AlreadyThere -> outcome.comic
+                    is ImportOutcome.Relinked -> outcome.comic
                     ImportOutcome.Unsupported -> error("Formato no soportado: ${file.name}")
                     ImportOutcome.Excluded -> error("Título quitado de la biblioteca")
                 }
@@ -82,6 +89,7 @@ class ComicRepository @Inject constructor(
             }) {
                 is ImportOutcome.Added -> outcome.comic
                 is ImportOutcome.AlreadyThere -> outcome.comic
+                is ImportOutcome.Relinked -> outcome.comic
                 ImportOutcome.Unsupported -> error("Formato no soportado: $fileName")
                 ImportOutcome.Excluded -> error("Título quitado de la biblioteca")
             }
@@ -156,6 +164,11 @@ class ComicRepository @Inject constructor(
                 adoptOriginal(copy, file)
                 return@withContext ImportOutcome.AlreadyThere(copy.toModel().copy(filePath = file.absolutePath))
             }
+            // ¿Es un título de la biblioteca que se movió? Se vuelve a vincular con su progreso
+            findLostTitle(file)?.let { lost ->
+                relink(lost, file)
+                return@withContext ImportOutcome.Relinked(lost.toModel().copy(filePath = file.absolutePath))
+            }
             val title = titleFor(file.nameWithoutExtension, folderName)
             ImportOutcome.Added(registerFile(file, format, title, file.parentFile?.name))
         }
@@ -176,8 +189,149 @@ class ComicRepository @Inject constructor(
 
     /** Hace que el título lea el original y borra la copia interna. */
     private suspend fun adoptOriginal(copy: ComicEntity, original: File) {
-        dao.updateFilePath(copy.id, original.absolutePath)
+        relink(copy, original)
         File(copy.filePath).delete()
+    }
+
+    /** Apunta el título a [file] conservando progreso, portada y metadatos. */
+    private suspend fun relink(entity: ComicEntity, file: File) {
+        dao.updateLocation(
+            entity.id,
+            file.absolutePath,
+            file.parentFile?.takeIf { it != libraryDir }?.name ?: entity.folder,
+            file.length(),
+            FileFingerprint.of(file)
+        )
+    }
+
+    /** Título cuyo archivo desapareció y que [file] puede sustituir (misma huella o nombre). */
+    private suspend fun findLostTitle(file: File): ComicEntity? {
+        val size = file.length()
+        val lost = dao.getAll().filter { it.fileSize == null || it.fileSize == size }
+            .filter { !File(it.filePath).exists() }
+        if (lost.isEmpty()) return null
+        val match = RelocationMatcher.match(
+            // Sin tamaño guardado se compara solo el nombre
+            lost.map { it.toLost() ?: RelocationMatcher.Lost(it.id, File(it.filePath).name, size, null, it.folder) },
+            sequenceOf(RelocationMatcher.Found(file.absolutePath, file.name, size, file.parentFile?.name)),
+            fingerprintOf = { FileFingerprint.of(file) }
+        )
+        val id = match.keys.firstOrNull() ?: return null
+        return lost.first { it.id == id }
+    }
+
+    /** Datos para buscarlo; null si no se sabe su tamaño (no hay con qué compararlo). */
+    private fun ComicEntity.toLost(): RelocationMatcher.Lost? {
+        val name = File(filePath).name
+        val size = fileSize ?: return null
+        return RelocationMatcher.Lost(id, name, size, fingerprint, folder ?: File(filePath).parentFile?.name)
+    }
+
+    /**
+     * Guarda tamaño y huella de los títulos registrados antes de que
+     * existieran (mientras su archivo siga en su sitio).
+     */
+    suspend fun backfillFingerprints() = withContext(Dispatchers.IO) {
+        dao.getWithoutFingerprint().forEach { e ->
+            val file = File(e.filePath)
+            if (!file.isFile) return@forEach
+            FileFingerprint.of(file)?.let { dao.updateFingerprint(e.id, file.length(), it) }
+        }
+    }
+
+    /**
+     * Busca en el almacenamiento del teléfono los archivos de los títulos que
+     * ya no están en su sitio y los vuelve a vincular. Los títulos sin huella
+     * (guardados antes de la v10 y movidos antes de calcularla) se buscan por
+     * nombre; su tamaño se toma de cualquier archivo con ese nombre.
+     */
+    suspend fun relocateMissing(onScanned: (Int) -> Unit = {}): RelocateResult = withContext(Dispatchers.IO) {
+        val all = dao.getAll()
+        val missing = all.filter { !File(it.filePath).exists() }
+        if (missing.isEmpty()) return@withContext RelocateResult(0, 0)
+        val known = all.mapTo(HashSet()) { it.filePath }
+
+        val withSize = missing.mapNotNull { it.toLost() }
+        // Sin tamaño guardado solo queda el nombre: se aceptan si hay un único archivo con ese nombre
+        val byNameOnly = missing.filter { it.fileSize == null }
+            .groupBy { File(it.filePath).name.lowercase() }
+        val nameHits = mutableMapOf<String, MutableList<File>>()
+
+        val bySize = withSize.mapTo(HashSet()) { it.size }
+        val candidates = mutableListOf<RelocationMatcher.Found>()
+        var scanned = 0
+        walkStorage().forEach { file ->
+            scanned++
+            if (scanned % 500 == 0) onScanned(scanned)
+            if (file.absolutePath in known) return@forEach
+            val size = file.length()
+            if (size in bySize) {
+                candidates += RelocationMatcher.Found(file.absolutePath, file.name, size, file.parentFile?.name)
+            }
+            val lower = file.name.lowercase()
+            if (lower in byNameOnly) nameHits.getOrPut(lower) { mutableListOf() } += file
+        }
+
+        val matches = RelocationMatcher.match(withSize, candidates.asSequence()) { FileFingerprint.of(File(it.path)) }
+        var found = 0
+        val used = HashSet<String>()
+        matches.forEach { (id, f) ->
+            val entity = missing.first { it.id == id }
+            relink(entity, File(f.path))
+            used += f.path
+            found++
+        }
+        byNameOnly.forEach { (name, entities) ->
+            val files = nameHits[name].orEmpty().filter { it.absolutePath !in used }
+            if (entities.size == 1 && files.size == 1) {
+                relink(entities.single(), files.single())
+                found++
+            }
+        }
+        RelocateResult(found = found, stillMissing = missing.size - found)
+    }
+
+    /**
+     * Vincula un título perdido con el archivo que el usuario eligió a mano.
+     * Con acceso a todos los archivos se lee desde su sitio; si no, se copia.
+     */
+    suspend fun relinkFromUri(comicId: Long, uri: Uri): Result<Comic> = withContext(Dispatchers.IO) {
+        runCatching {
+            val entity = dao.getById(comicId) ?: error("El título ya no está en la biblioteca")
+            val file = StorageAccess.fileFromUri(context, uri)?.takeIf { it.isFile }
+                ?: copyIntoLibrary(queryDisplayName(uri) ?: File(entity.filePath).name) {
+                    context.contentResolver.openInputStream(uri)
+                }
+            ComicFormat.fromExtension(file.extension) ?: error("Formato no soportado: ${file.name}")
+            dao.getByPath(file.absolutePath)?.let { other ->
+                if (other.id != comicId) error("«${file.name}» ya es otro título de la biblioteca")
+            }
+            relink(entity, file)
+            entity.toModel().copy(filePath = file.absolutePath)
+        }
+    }
+
+    /** Copia un documento a la biblioteca interna con un nombre libre. */
+    private fun copyIntoLibrary(fileName: String, open: () -> InputStream?): File {
+        val safeName = sanitize(fileName)
+        val target = File(libraryDir, safeName).takeIf { !it.exists() } ?: uniqueTarget(safeName, -1)
+            ?: error("No se pudo guardar $fileName")
+        val partial = File(libraryDir, ".$safeName.part")
+        try {
+            val input = open() ?: error("No se pudo leer $fileName")
+            input.use { src -> partial.outputStream().use { dst -> src.copyTo(dst) } }
+            check(partial.renameTo(target)) { "No se pudo guardar $fileName" }
+        } finally {
+            partial.delete()
+        }
+        return target
+    }
+
+    /** Todos los archivos del almacenamiento compartido y las SD (sin ocultos ni Android/). */
+    private fun walkStorage(): Sequence<File> = StorageAccess.storageRoots().asSequence().flatMap { root ->
+        root.walkTopDown()
+            .onEnter { it == root || !StorageAccess.isSkippedDir(it) }
+            .filter { it.isFile }
     }
 
     /** true si el título se lee desde una copia guardada dentro de la app. */
@@ -204,16 +358,11 @@ class ComicRepository @Inject constructor(
 
         var scanned = 0
         val found = mutableMapOf<String, File>()
-        StorageAccess.storageRoots().forEach { root ->
-            root.walkTopDown()
-                .onEnter { it == root || !StorageAccess.isSkippedDir(it) }
-                .filter { it.isFile }
-                .forEach { file ->
-                    scanned++
-                    if (scanned % 500 == 0) onScanned(scanned)
-                    val k = key(file.name, file.length())
-                    if (k in wanted && k !in found) found[k] = file
-                }
+        walkStorage().forEach { file ->
+            scanned++
+            if (scanned % 500 == 0) onScanned(scanned)
+            val k = key(file.name, file.length())
+            if (k in wanted && k !in found) found[k] = file
         }
 
         var freed = 0
@@ -271,7 +420,9 @@ class ComicRepository @Inject constructor(
             title = title,
             filePath = file.absolutePath,
             format = format,
-            folder = folder
+            folder = folder,
+            fileSize = file.length(),
+            fingerprint = FileFingerprint.of(file)
         )
         val id = dao.insert(entity)
         (dao.getById(id) ?: dao.getByPath(file.absolutePath))?.toModel()
@@ -398,7 +549,12 @@ sealed interface ImportOutcome {
     /** El usuario lo había quitado de la biblioteca. */
     data object Excluded : ImportOutcome
     data object Unsupported : ImportOutcome
+    /** Era un título cuyo archivo se había movido: se volvió a vincular. */
+    data class Relinked(val comic: Comic) : ImportOutcome
 }
+
+/** Resultado de buscar títulos movidos. */
+data class RelocateResult(val found: Int, val stillMissing: Int)
 
 /** Resultado de liberar copias internas. */
 data class FreeCopiesResult(val freed: Int, val freedBytes: Long, val kept: Int)

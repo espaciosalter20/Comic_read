@@ -91,6 +91,41 @@ class LibraryImporter @Inject constructor(
         }
     }
 
+    /**
+     * Busca en el teléfono los títulos cuyo archivo se movió y los vuelve a
+     * vincular. [quiet]: búsqueda automática al abrir la app; solo avisa si
+     * encuentra algo.
+     */
+    fun relocateMissing(quiet: Boolean = false) {
+        if (job?.isActive == true) return
+        job = scope.launch {
+            val label = "Buscando títulos movidos…"
+            _progress.value = ImportProgress(scanning = true, label = label)
+            val message = try {
+                val r = repository.relocateMissing { n ->
+                    _progress.value = ImportProgress(scanning = true, label = label, current = "$n archivos revisados")
+                }
+                when {
+                    r.found == 0 && r.stillMissing == 0 -> "Todos los títulos están en su sitio".takeUnless { quiet }
+                    r.found == 0 -> "No se encontraron ${plural(r.stillMissing, "título movido", "títulos movidos")}"
+                        .takeUnless { quiet }
+                    else -> buildString {
+                        append(plural(r.found, "título movido encontrado", "títulos movidos encontrados"))
+                        if (r.stillMissing > 0) append(" · ${r.stillMissing} siguen sin aparecer")
+                    }
+                }
+            } catch (e: Exception) {
+                if (e is kotlinx.coroutines.CancellationException) "Búsqueda cancelada"
+                else (e.message ?: "No se pudo buscar").takeUnless { quiet }
+            } finally {
+                _progress.value = null
+            }
+            message?.let { _messages.tryEmit(it) }
+        }
+    }
+
+    private fun plural(n: Int, one: String, many: String) = if (n == 1) "1 $one" else "$n $many"
+
     fun cancel() {
         job?.cancel()
     }
@@ -117,6 +152,7 @@ class LibraryImporter @Inject constructor(
                             metadataSyncer.enqueue(outcome.comic.id)
                         }
                         is ImportOutcome.AlreadyThere -> summary.alreadyThere++
+                        is ImportOutcome.Relinked -> summary.relinked++
                         ImportOutcome.Excluded -> summary.excluded++
                         ImportOutcome.Unsupported, null -> summary.failed++
                     }
@@ -239,6 +275,7 @@ data class ImportProgress(
 class ImportSummary {
     var added = 0
     var alreadyThere = 0
+    var relinked = 0
     var excluded = 0
     var failed = 0
     var cancelled = false
@@ -247,11 +284,12 @@ class ImportSummary {
     /** Texto para el aviso de la biblioteca. */
     fun message(): String {
         error?.let { return it }
-        if (added + alreadyThere + excluded + failed == 0) {
+        if (added + alreadyThere + relinked + excluded + failed == 0) {
             return if (cancelled) "Importación cancelada" else "No se encontraron cómics ni libros en esa carpeta"
         }
         val parts = buildList {
             add(if (added == 1) "1 título agregado" else "$added títulos agregados")
+            if (relinked > 0) add(if (relinked == 1) "1 movido encontrado de nuevo" else "$relinked movidos encontrados de nuevo")
             if (alreadyThere > 0) add("$alreadyThere ya estaban")
             if (excluded > 0) add("$excluded quitados antes")
             if (failed > 0) add("$failed con error")

@@ -129,6 +129,7 @@ class OpdsDownloader @Inject constructor(
                     metadataSyncer.enqueue(it.id)
                 }
                 is ImportOutcome.AlreadyThere -> outcome.comic
+                is ImportOutcome.Relinked -> outcome.comic
                 else -> throw OpdsException("La app no sabe abrir este formato")
             }
         }

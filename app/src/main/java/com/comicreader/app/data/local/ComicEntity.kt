@@ -36,7 +36,11 @@ data class ComicEntity(
     /** Color semilla (ARGB) extraído de la portada para el esquema Material You. */
     val coverSeedColor: Int? = null,
     /** Carpeta donde estaba el archivo al importarlo; agrupa la biblioteca por serie. */
-    val folder: String? = null
+    val folder: String? = null,
+    /** Tamaño del archivo al registrarlo; sirve para encontrarlo si se mueve. */
+    val fileSize: Long? = null,
+    /** Huella rápida del archivo (FileFingerprint); lo reconoce aunque se renombre. */
+    val fingerprint: String? = null
 )
 
 fun ComicEntity.toModel() = Comic(

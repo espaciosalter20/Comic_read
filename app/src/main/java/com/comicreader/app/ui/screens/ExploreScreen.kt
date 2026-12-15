@@ -50,6 +50,7 @@ fun ExploreScreen(
     val recent = remember(comics) { comics.sortedByDescending { it.addedTimestamp }.take(12) }
     val favorites = remember(comics) { comics.filter { it.isFavorite } }
     val open: (Comic) -> Unit = { viewModel.openComic(it) }
+    MissingComicPrompt(viewModel)
 
     LazyColumn(
         Modifier
