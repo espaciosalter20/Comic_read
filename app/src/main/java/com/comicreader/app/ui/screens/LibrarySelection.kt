@@ -264,13 +264,14 @@ fun rememberImportDownloads(onGranted: () -> Unit): () -> Unit {
             confirmButton = {
                 TextButton(onClick = {
                     showRationale = false
-                    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) return@TextButton
-                    val intent = Intent(
-                        Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION,
-                        Uri.parse("package:${context.packageName}")
-                    )
-                    runCatching { settingsLauncher.launch(intent) }.onFailure {
-                        settingsLauncher.launch(Intent(Settings.ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION))
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                        val intent = Intent(
+                            Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION,
+                            Uri.parse("package:${context.packageName}")
+                        )
+                        runCatching { settingsLauncher.launch(intent) }.onFailure {
+                            settingsLauncher.launch(Intent(Settings.ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION))
+                        }
                     }
                 }) { Text("Ir a Ajustes") }
             },
