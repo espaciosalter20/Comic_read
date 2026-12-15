@@ -26,7 +26,7 @@ data class ParsedName(
  */
 object FilenameParser {
 
-    private val brackets = Regex("""\[[^]]*]""")
+    private val brackets = Regex("""\[[^\]]*\]""")
     private val parens = Regex("""\(([^)]*)\)""")
     private val yearInParens = Regex("""^(19|20)\d{2}$""")
     private val volume = Regex("""(?i)\b(?:v|vol\.?|volume|tomo|t\.)\s*0*(\d+)\b""")

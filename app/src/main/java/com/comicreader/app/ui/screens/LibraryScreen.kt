@@ -34,7 +34,9 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
+import java.io.File
 import coil.request.ImageRequest
+import com.comicreader.app.core.library.SeriesGrouper
 import com.comicreader.app.data.models.Comic
 import com.comicreader.app.data.models.ComicFormat
 import com.comicreader.app.data.preferences.LibraryLayout
@@ -216,7 +218,7 @@ fun LibraryScreen(
         } else {
             val openComic: (Comic) -> Unit = { viewModel.openComic(it) } // el ViewModel elige el lector
             when (libraryState.layout) {
-                LibraryLayout.PILE -> ComicPile(
+                LibraryLayout.PILE -> SeriesPiles(
                     comics = comics,
                     onRead = openComic,
                     onDetails = viewModel::showDetails,
@@ -255,6 +257,40 @@ fun LibraryScreen(
                     }
                 }
             }
+        }
+    }
+}
+
+/**
+ * «La pila» separada por series: un estante con una ficha por serie o
+ * subcarpeta y, debajo, la pila de la serie elegida. Con una sola serie no
+ * hay estante.
+ */
+@Composable
+private fun SeriesPiles(
+    comics: List<Comic>,
+    onRead: (Comic) -> Unit,
+    onDetails: (Comic) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val groups = remember(comics) {
+        SeriesGrouper.group(comics, fileName = { File(it.filePath).name }, folder = { it.folder })
+    }
+    var selectedKey by rememberSaveable { mutableStateOf<String?>(null) }
+    val group = groups.firstOrNull { it.key == selectedKey } ?: groups.first()
+    Column(modifier) {
+        if (groups.size > 1) {
+            SeriesShelf(groups = groups, selectedKey = group.key, onSelect = { selectedKey = it })
+        }
+        key(group.key) {
+            ComicPile(
+                comics = group.items,
+                onRead = onRead,
+                onDetails = onDetails,
+                // Se abre en el último que se leyó de la serie
+                startId = group.items.filter { it.lastReadTimestamp > 0 }.maxByOrNull { it.lastReadTimestamp }?.id,
+                modifier = Modifier.weight(1f).fillMaxWidth()
+            )
         }
     }
 }

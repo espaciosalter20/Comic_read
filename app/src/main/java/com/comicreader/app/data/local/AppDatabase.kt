@@ -9,7 +9,7 @@ import com.comicreader.app.data.metadata.OnlineMetadataDao
 
 @Database(
     entities = [ComicEntity::class, OnlineMetadata::class, ExcludedFile::class],
-    version = 7,
+    version = 8,
     exportSchema = true
 )
 abstract class AppDatabase : RoomDatabase() {
@@ -60,6 +60,13 @@ abstract class AppDatabase : RoomDatabase() {
                         "`fileSize` INTEGER NOT NULL, `excludedAt` INTEGER NOT NULL, " +
                         "PRIMARY KEY(`fileName`, `fileSize`))"
                 )
+            }
+        }
+
+        /** v8: carpeta de origen de cada cómic, para las pilas por serie. */
+        val MIGRATION_7_8 = object : Migration(7, 8) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE `comics` ADD COLUMN `folder` TEXT")
             }
         }
 

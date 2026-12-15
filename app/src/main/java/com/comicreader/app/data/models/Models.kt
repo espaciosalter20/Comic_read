@@ -20,7 +20,9 @@ data class Comic(
     val isFavorite: Boolean = false,
     val readingMode: ReadingMode? = null,
     val readingDirection: ReadingDirection? = null,
-    val coverSeedColor: Int? = null
+    val coverSeedColor: Int? = null,
+    /** Carpeta del archivo (para agrupar por serie); null si no se conoce. */
+    val folder: String? = null
 )
 
 /**

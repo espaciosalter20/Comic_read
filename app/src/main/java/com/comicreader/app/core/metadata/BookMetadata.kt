@@ -56,7 +56,7 @@ data class BookMetadata(
  * `Título - Autor.pdf`, `Título_ Subtítulo.epub`...
  */
 object BookNameParser {
-    private val brackets = Regex("""\[[^]]*]|\{[^}]*}""")
+    private val brackets = Regex("""\[[^\]]*\]|\{[^}]*\}""")
     private val parens = Regex("""\(([^)]*)\)""")
 
     fun parse(fileName: String): BookMetadata {
