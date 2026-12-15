@@ -124,16 +124,19 @@ fun LibraryScreen(
     val filePickerLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenMultipleDocuments()
     ) { uris: List<Uri> -> viewModel.importFiles(uris) }
-    val openFile = { filePickerLauncher.launch(SUPPORTED_MIME_TYPES) }
+    // Con acceso a todos los archivos se leen desde su sitio; sin él, se copian
+    val withFileAccess = rememberAllFilesAccess()
+    val openFile = { withFileAccess { filePickerLauncher.launch(SUPPORTED_MIME_TYPES) } }
 
     // Selector de carpetas: importa la carpeta y todas sus subcarpetas
     val folderPickerLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenDocumentTree()
     ) { uri: Uri? -> uri?.let { viewModel.importFolder(it) } }
-    val openFolder = { folderPickerLauncher.launch(null) }
+    val openFolder = { withFileAccess { folderPickerLauncher.launch(null) } }
 
     // Descargas: el selector no la permite, se lee con acceso a todos los archivos
-    val openDownloads = rememberImportDownloads(onGranted = viewModel::importDownloads)
+    val openDownloads = { withFileAccess { granted -> if (granted) viewModel.importDownloads() } }
+    val freeCopies = { withFileAccess { granted -> if (granted) viewModel.freeInternalCopies() } }
 
     if (confirmRemove) {
         RemoveTitlesDialog(
@@ -178,6 +181,8 @@ fun LibraryScreen(
                         onAddFolder = openFolder,
                         onAddDownloads = openDownloads,
                         onSelect = { selecting = true },
+                        internalCopies = libraryState.internalCopies,
+                        onFreeCopies = freeCopies,
                         onClearCache = viewModel::clearCache,
                         onOpenSettings = onOpenSettings
                     )
@@ -268,6 +273,8 @@ private fun LibraryHeader(
     onAddFolder: () -> Unit,
     onAddDownloads: () -> Unit,
     onSelect: () -> Unit,
+    internalCopies: Int,
+    onFreeCopies: () -> Unit,
     onClearCache: () -> Unit,
     onOpenSettings: () -> Unit
 ) {
@@ -297,6 +304,8 @@ private fun LibraryHeader(
                 canSelect = count > 0,
                 onLayout = onLayout,
                 onSelect = onSelect,
+                internalCopies = internalCopies,
+                onFreeCopies = onFreeCopies,
                 onClearCache = onClearCache,
                 onOpenSettings = onOpenSettings
             )
@@ -377,6 +386,8 @@ private fun OverflowMenu(
     canSelect: Boolean,
     onLayout: (LibraryLayout) -> Unit,
     onSelect: () -> Unit,
+    internalCopies: Int,
+    onFreeCopies: () -> Unit,
     onClearCache: () -> Unit,
     onOpenSettings: () -> Unit
 ) {
@@ -391,6 +402,13 @@ private fun OverflowMenu(
                     text = { Text("Seleccionar y quitar títulos") },
                     leadingIcon = { Icon(Icons.Default.Checklist, contentDescription = null) },
                     onClick = { onSelect(); expanded = false }
+                )
+            }
+            if (internalCopies > 0) {
+                DropdownMenuItem(
+                    text = { Text("Liberar copias internas ($internalCopies)") },
+                    leadingIcon = { Icon(Icons.Default.CleaningServices, contentDescription = null) },
+                    onClick = { onFreeCopies(); expanded = false }
                 )
             }
             if (masonryAvailable) {

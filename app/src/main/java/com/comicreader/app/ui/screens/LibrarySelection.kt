@@ -2,10 +2,8 @@ package com.comicreader.app.ui.screens
 
 import android.Manifest
 import android.content.Intent
-import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
-import android.os.Environment
 import android.provider.Settings
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -28,7 +26,8 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
-import androidx.core.content.ContextCompat
+import androidx.compose.runtime.saveable.rememberSaveable
+import com.comicreader.app.data.repository.StorageAccess
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -201,7 +200,9 @@ fun SelectionList(
                 headlineContent = { Text(comic.title, maxLines = 2, overflow = TextOverflow.Ellipsis) },
                 supportingContent = {
                     Text(
-                        "${comic.format.name} · ${formatBytes(file.length())} · ${file.name}",
+                        "${comic.format.name} · ${formatBytes(file.length())} · " +
+                            if (file.parentFile?.name == "library") "${file.name} (copia en la app)"
+                            else "${file.parentFile?.name}/${file.name}",
                         style = MaterialTheme.typography.labelSmall,
                         color = ComicVerse.TextoSecundario,
                         maxLines = 1,
@@ -231,34 +232,41 @@ fun RemoveTitlesDialog(count: Int, onConfirm: () -> Unit, onDismiss: () -> Unit)
 }
 
 /**
- * Pide el permiso para leer Descargas y la importa. Android 11+ usa «acceso a
- * todos los archivos» (pantalla de Ajustes); versiones anteriores, el permiso
- * de lectura normal.
+ * Pide «acceso a todos los archivos» (Ajustes en Android 11+; el permiso de
+ * lectura normal antes), con una explicación previa. Con él, la biblioteca lee
+ * cada archivo desde su carpeta, sin copiarlo.
+ *
+ * Devuelve una función: se le pasa qué hacer después, con true si hay acceso.
+ * Si el usuario dice que no, no se vuelve a preguntar en esta sesión.
  */
 @Composable
-fun rememberImportDownloads(onGranted: () -> Unit): () -> Unit {
+fun rememberAllFilesAccess(): ((Boolean) -> Unit) -> Unit {
     val context = LocalContext.current
+    var pending by remember { mutableStateOf<((Boolean) -> Unit)?>(null) }
     var showRationale by remember { mutableStateOf(false) }
-    val hasAccess = {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) Environment.isExternalStorageManager()
-        else ContextCompat.checkSelfPermission(context, Manifest.permission.READ_EXTERNAL_STORAGE) ==
-            PackageManager.PERMISSION_GRANTED
+    var declined by rememberSaveable { mutableStateOf(false) }
+    val hasAccess = { StorageAccess.hasAllFilesAccess(context) }
+    val finish = { granted: Boolean ->
+        if (!granted) declined = true
+        pending?.invoke(granted)
+        pending = null
     }
     val settingsLauncher = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) {
-        if (hasAccess()) onGranted()
+        finish(hasAccess())
     }
     val permissionLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
-        if (granted) onGranted()
+        finish(granted)
     }
     if (showRationale) {
         AlertDialog(
-            onDismissRequest = { showRationale = false },
-            title = { Text("Acceso a Descargas") },
+            onDismissRequest = { showRationale = false; finish(false) },
+            title = { Text("Leer tus archivos sin copiarlos") },
             text = {
                 Text(
-                    "Android no deja elegir la carpeta Descargas en el selector. Para importarla " +
-                        "completa, activa «Permitir acceso para gestionar todos los archivos» para " +
-                        "ComicVerse. Solo se leen cómics y libros; nada se borra ni se modifica."
+                    "Para leer cada cómic desde su carpeta, sin guardar una copia en la app, " +
+                        "activa «Permitir acceso para gestionar todos los archivos» para ComicVerse. " +
+                        "También permite importar Descargas completa. Solo se leen cómics y libros; " +
+                        "nada se borra ni se modifica."
                 )
             },
             confirmButton = {
@@ -275,14 +283,18 @@ fun rememberImportDownloads(onGranted: () -> Unit): () -> Unit {
                     }
                 }) { Text("Ir a Ajustes") }
             },
-            dismissButton = { TextButton(onClick = { showRationale = false }) { Text("Cancelar") } }
+            dismissButton = { TextButton(onClick = { showRationale = false; finish(false) }) { Text("Ahora no") } }
         )
     }
-    return {
+    return { onResult ->
         when {
-            hasAccess() -> onGranted()
-            Build.VERSION.SDK_INT >= Build.VERSION_CODES.R -> showRationale = true
-            else -> permissionLauncher.launch(Manifest.permission.READ_EXTERNAL_STORAGE)
+            hasAccess() -> onResult(true)
+            declined -> onResult(false)
+            else -> {
+                pending = onResult
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) showRationale = true
+                else permissionLauncher.launch(Manifest.permission.READ_EXTERNAL_STORAGE)
+            }
         }
     }
 }
@@ -299,7 +311,7 @@ fun ImportProgressBar(progress: ImportProgress, onCancel: () -> Unit) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
                 Text(
-                    if (progress.scanning) "Buscando cómics y libros…"
+                    progress.label ?: if (progress.scanning) "Buscando cómics y libros…"
                     else "Importando ${progress.done + 1} de ${progress.total}",
                     style = MaterialTheme.typography.labelLarge,
                     fontWeight = FontWeight.SemiBold

@@ -68,6 +68,7 @@ class ComicReaderViewModel @Inject constructor(
             comics = if (query.isBlank()) comics
                      else comics.filter { it.title.contains(query, ignoreCase = true) },
             isLoading = false,
+            internalCopies = comics.count(repository::isInternalCopy),
             searchQuery = query,
             sortOrder = order
         )
@@ -107,7 +108,7 @@ class ComicReaderViewModel @Inject constructor(
         
         // Resumen de cada importación de carpeta o de varios archivos
         viewModelScope.launch {
-            importer.finished.collect { _uiEvents.emit(UiEvent.ShowMessage(it.message())) }
+            importer.messages.collect { _uiEvents.emit(UiEvent.ShowMessage(it)) }
         }
         
         // Guarda el progreso de lectura (página y panel) mientras se lee
@@ -165,6 +166,9 @@ class ComicReaderViewModel @Inject constructor(
     
     /** Importa Descargas (requiere acceso a todos los archivos). */
     fun importDownloads() = importer.importDownloads()
+    
+    /** Cambia las copias internas por sus originales y libera ese espacio. */
+    fun freeInternalCopies() = importer.freeInternalCopies()
     
     fun cancelImport() = importer.cancel()
     
@@ -559,7 +563,9 @@ data class LibraryState(
     val searchQuery: String = "",
     val sortOrder: SortOrder = SortOrder.TITLE,
     val layout: LibraryLayout = LibraryLayout.PILE,
-    val masonryAvailable: Boolean = false
+    val masonryAvailable: Boolean = false,
+    /** Títulos que aún se leen desde una copia guardada en la app. */
+    val internalCopies: Int = 0
 )
 
 enum class SortOrder {

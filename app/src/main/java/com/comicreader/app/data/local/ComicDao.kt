@@ -65,6 +65,12 @@ interface ComicDao {
     @Query("UPDATE comics SET isFavorite = :favorite WHERE id = :id")
     suspend fun setFavorite(id: Long, favorite: Boolean)
 
+    @Query("UPDATE comics SET filePath = :filePath WHERE id = :id")
+    suspend fun updateFilePath(id: Long, filePath: String)
+
+    @Query("SELECT * FROM comics WHERE filePath LIKE :prefix || '%'")
+    suspend fun getUnderPath(prefix: String): List<ComicEntity>
+
     @Query("DELETE FROM comics WHERE id = :id")
     suspend fun delete(id: Long)
 }

@@ -43,9 +43,9 @@ class LibraryImporter @Inject constructor(
     private val _progress = MutableStateFlow<ImportProgress?>(null)
     val progress: StateFlow<ImportProgress?> = _progress.asStateFlow()
 
-    private val _finished = MutableSharedFlow<ImportSummary>(extraBufferCapacity = 1)
-    /** Un aviso por importación terminada (o cancelada). */
-    val finished: SharedFlow<ImportSummary> = _finished.asSharedFlow()
+    private val _messages = MutableSharedFlow<String>(extraBufferCapacity = 1)
+    /** Un aviso por importación (o liberación de copias) terminada. */
+    val messages: SharedFlow<String> = _messages.asSharedFlow()
 
     /** Carpeta elegida con el selector del sistema (árbol de documentos). */
     fun importTree(treeUri: Uri) = start { scanTree(treeUri) }
@@ -60,6 +60,36 @@ class LibraryImporter @Inject constructor(
     fun importDownloads() = importDirectory(
         android.os.Environment.getExternalStoragePublicDirectory(android.os.Environment.DIRECTORY_DOWNLOADS)
     )
+
+    /**
+     * Cambia las copias internas por sus originales (mismo nombre y tamaño)
+     * y borra las copias.
+     */
+    fun freeInternalCopies() {
+        if (job?.isActive == true) return
+        job = scope.launch {
+            _progress.value = ImportProgress(scanning = true, label = "Buscando los originales de las copias…")
+            val message = try {
+                val r = repository.freeInternalCopies { n ->
+                    _progress.value = ImportProgress(scanning = true, label = "Buscando los originales de las copias…", current = "$n archivos revisados")
+                }
+                when {
+                    r.freed == 0 && r.kept == 0 -> "No hay copias internas"
+                    r.freed == 0 -> "No se encontraron los originales de ${r.kept} copias; se conservan"
+                    else -> buildString {
+                        append(if (r.freed == 1) "1 copia liberada" else "${r.freed} copias liberadas")
+                        append(" (").append(formatBytes(r.freedBytes)).append(")")
+                        if (r.kept > 0) append(" · ${r.kept} sin original, se conservan")
+                    }
+                }
+            } catch (e: Exception) {
+                if (e is kotlinx.coroutines.CancellationException) "Cancelado" else e.message ?: "No se pudo liberar"
+            } finally {
+                _progress.value = null
+            }
+            _messages.tryEmit(message)
+        }
+    }
 
     fun cancel() {
         job?.cancel()
@@ -77,7 +107,8 @@ class LibraryImporter @Inject constructor(
                     currentCoroutineContext().ensureActive()
                     _progress.value = ImportProgress(done = index, total = candidates.size, current = c.name)
                     val outcome = runCatching {
-                        repository.importStream(c.name, c.size, skipExcluded = true, folderName = c.folder, open = c.open)
+                        if (c.file != null) repository.registerInPlace(c.file, c.folder, skipExcluded = true)
+                        else repository.importStream(c.name, c.size, skipExcluded = true, folderName = c.folder, open = c.open)
                     }.getOrNull()
                     when (outcome) {
                         is ImportOutcome.Added -> {
@@ -95,21 +126,27 @@ class LibraryImporter @Inject constructor(
                 else summary.error = e.message ?: "No se pudo leer la carpeta"
             } finally {
                 _progress.value = null
-                _finished.tryEmit(summary)
+                _messages.tryEmit(summary.message())
             }
         }
     }
 
     // ---- Búsqueda de archivos ----
 
+    /**
+     * Archivo encontrado. Con [file] se registra en su sitio; sin él (no hay
+     * permiso o no es un archivo local) se copia leyendo [open].
+     */
     private class Candidate(
         val name: String,
         val size: Long,
         val folder: String?,
+        val file: File? = null,
         val open: () -> InputStream?
     )
 
     private suspend fun scanTree(treeUri: Uri): List<Candidate> {
+        StorageAccess.fileFromUri(context, treeUri)?.takeIf { it.isDirectory }?.let { return scanDirectory(it) }
         val resolver = context.contentResolver
         val found = mutableListOf<Candidate>()
         suspend fun walk(documentId: String, folderName: String?, depth: Int) {
@@ -154,16 +191,17 @@ class LibraryImporter @Inject constructor(
             val size = queryString(uri, OpenableColumns.SIZE)?.toLongOrNull() ?: -1L
             // Elegidos uno a uno: también se aceptan imágenes sueltas
             if (ComicFormat.fromExtension(name.substringAfterLast('.', "")) == null) return@mapNotNull null
-            Candidate(name, size, null) { resolver.openInputStream(uri) }
+            val file = StorageAccess.fileFromUri(context, uri)?.takeIf { it.isFile }
+            Candidate(name, size, null, file) { resolver.openInputStream(uri) }
         }
     }
 
     private fun scanDirectory(dir: File): List<Candidate> =
         dir.walkTopDown()
             .maxDepth(MAX_DEPTH)
-            .onEnter { !it.name.startsWith('.') && it.name != "Android" }
+            .onEnter { it == dir || !StorageAccess.isSkippedDir(it) }
             .filter { it.isFile && isImportable(it.name) }
-            .map { file -> Candidate(file.name, file.length(), file.parentFile?.name) { file.inputStream() } }
+            .map { file -> Candidate(file.name, file.length(), file.parentFile?.name, file) { file.inputStream() } }
             .sortedWith(compareBy({ it.folder ?: "" }, { it.name.lowercase() }))
             .toList()
 
@@ -190,6 +228,8 @@ class LibraryImporter @Inject constructor(
 /** Avance de una importación en bloque. */
 data class ImportProgress(
     val scanning: Boolean = false,
+    /** Texto principal; null = el de importar. */
+    val label: String? = null,
     val done: Int = 0,
     val total: Int = 0,
     val current: String? = null
@@ -218,4 +258,10 @@ class ImportSummary {
         }
         return (if (cancelled) "Cancelado: " else "") + parts.joinToString(" · ")
     }
+}
+
+private fun formatBytes(bytes: Long): String = when {
+    bytes >= 1L shl 30 -> String.format(java.util.Locale.getDefault(), "%.1f GB", bytes / (1L shl 30).toDouble())
+    bytes >= 1L shl 20 -> String.format(java.util.Locale.getDefault(), "%.1f MB", bytes / (1L shl 20).toDouble())
+    else -> String.format(java.util.Locale.getDefault(), "%d KB", bytes / 1024)
 }

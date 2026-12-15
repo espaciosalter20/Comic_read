@@ -59,6 +59,16 @@ class ComicRepository @Inject constructor(
      */
     suspend fun importFromUri(uri: Uri): Result<Comic> = withContext(Dispatchers.IO) {
         runCatching {
+            // Con acceso a todos los archivos se lee desde su sitio, sin copia
+            StorageAccess.fileFromUri(context, uri)?.takeIf { it.isFile }?.let { file ->
+                excludedDao.forget(file.name)
+                return@runCatching when (val outcome = registerInPlace(file, folderName = null, skipExcluded = false)) {
+                    is ImportOutcome.Added -> outcome.comic
+                    is ImportOutcome.AlreadyThere -> outcome.comic
+                    ImportOutcome.Unsupported -> error("Formato no soportado: ${file.name}")
+                    ImportOutcome.Excluded -> error("Título quitado de la biblioteca")
+                }
+            }
             val fileName = queryDisplayName(uri) ?: "comic_${System.currentTimeMillis()}"
             excludedDao.forget(sanitize(fileName))
             when (val outcome = importStream(fileName, querySize(uri), skipExcluded = false) {
@@ -120,6 +130,96 @@ class ComicRepository @Inject constructor(
             partial.delete()
         }
         ImportOutcome.Added(registerFile(target, format, title))
+    }
+
+    /**
+     * Registra un archivo en su ubicación original, sin copiarlo. Si ya
+     * estaba importado como copia interna, el título pasa a leer el original
+     * (conserva su progreso) y la copia se borra.
+     */
+    suspend fun registerInPlace(file: File, folderName: String?, skipExcluded: Boolean): ImportOutcome =
+        withContext(Dispatchers.IO) {
+            val format = ComicFormat.fromExtension(file.extension)
+                ?: return@withContext ImportOutcome.Unsupported
+            val size = file.length()
+            if (skipExcluded && excludedDao.isExcluded(sanitize(file.name), size)) {
+                return@withContext ImportOutcome.Excluded
+            }
+            dao.getByPath(file.absolutePath)?.let { return@withContext ImportOutcome.AlreadyThere(it.toModel()) }
+            findInternalCopy(file.name, size)?.let { copy ->
+                adoptOriginal(copy, file)
+                return@withContext ImportOutcome.AlreadyThere(copy.toModel().copy(filePath = file.absolutePath))
+            }
+            val title = titleFor(file.nameWithoutExtension, folderName)
+            ImportOutcome.Added(registerFile(file, format, title))
+        }
+
+    /** Título guardado como copia interna con ese nombre y tamaño, si lo hay. */
+    private suspend fun findInternalCopy(fileName: String, size: Long): ComicEntity? {
+        val safeName = sanitize(fileName)
+        val base = safeName.substringBeforeLast('.')
+        val ext = safeName.substringAfterLast('.', "")
+        val names = sequenceOf(safeName) + (2..MAX_NAME_VARIANTS).asSequence()
+            .map { n -> if (ext.isEmpty()) "$base ($n)" else "$base ($n).$ext" }
+        for (name in names) {
+            val copy = File(libraryDir, name)
+            if (copy.exists() && copy.length() == size) dao.getByPath(copy.absolutePath)?.let { return it }
+        }
+        return null
+    }
+
+    /** Hace que el título lea el original y borra la copia interna. */
+    private suspend fun adoptOriginal(copy: ComicEntity, original: File) {
+        dao.updateFilePath(copy.id, original.absolutePath)
+        File(copy.filePath).delete()
+    }
+
+    /** true si el título se lee desde una copia guardada dentro de la app. */
+    fun isInternalCopy(comic: Comic): Boolean = File(comic.filePath).parentFile == libraryDir
+
+    /**
+     * Busca el original de cada copia interna en el almacenamiento del
+     * teléfono (mismo nombre y tamaño); si lo encuentra, el título pasa a
+     * leerlo desde ahí y la copia se borra. Las copias sin original se quedan.
+     */
+    suspend fun freeInternalCopies(onScanned: (Int) -> Unit = {}): FreeCopiesResult = withContext(Dispatchers.IO) {
+        val copies = dao.getUnderPath(libraryDir.absolutePath + File.separator)
+            .filter { File(it.filePath).parentFile == libraryDir }
+        if (copies.isEmpty()) return@withContext FreeCopiesResult(0, 0, 0)
+
+        // Nombres y tamaños que buscamos; quitamos el « (2)» que se añadía a los repetidos
+        val variant = Regex(" \\(\\d+\\)$")
+        fun key(name: String, size: Long): String {
+            val base = name.substringBeforeLast('.').replace(variant, "")
+            val ext = name.substringAfterLast('.', "")
+            return "${sanitize(base).lowercase()}.${ext.lowercase()}|$size"
+        }
+        val wanted = copies.associateBy { File(it.filePath).let { f -> key(f.name, f.length()) } }.toMutableMap()
+
+        var scanned = 0
+        val found = mutableMapOf<String, File>()
+        StorageAccess.storageRoots().forEach { root ->
+            root.walkTopDown()
+                .onEnter { it == root || !StorageAccess.isSkippedDir(it) }
+                .filter { it.isFile }
+                .forEach { file ->
+                    scanned++
+                    if (scanned % 500 == 0) onScanned(scanned)
+                    val k = key(file.name, file.length())
+                    if (k in wanted && k !in found) found[k] = file
+                }
+        }
+
+        var freed = 0
+        var freedBytes = 0L
+        found.forEach { (k, original) ->
+            val copy = wanted.remove(k) ?: return@forEach
+            if (dao.getByPath(original.absolutePath) != null) return@forEach
+            freedBytes += File(copy.filePath).length()
+            adoptOriginal(copy, original)
+            freed++
+        }
+        FreeCopiesResult(freed = freed, freedBytes = freedBytes, kept = copies.size - freed)
     }
 
     /**
@@ -241,10 +341,9 @@ class ComicRepository @Inject constructor(
      */
     suspend fun remove(comic: Comic) = withContext(Dispatchers.IO) {
         val file = File(comic.filePath)
-        if (file.parentFile == libraryDir) {
-            if (file.exists()) excludedDao.insert(ExcludedFile(file.name, file.length()))
-            file.delete()
-        }
+        if (file.exists()) excludedDao.insert(ExcludedFile(sanitize(file.name), file.length()))
+        // Solo se borra la copia interna (de títulos importados antes); nunca el original
+        if (file.parentFile == libraryDir) file.delete()
         comic.coverPath?.let { File(it).delete() }
         dao.delete(comic.id)
     }
@@ -292,3 +391,6 @@ sealed interface ImportOutcome {
     data object Excluded : ImportOutcome
     data object Unsupported : ImportOutcome
 }
+
+/** Resultado de liberar copias internas. */
+data class FreeCopiesResult(val freed: Int, val freedBytes: Long, val kept: Int)
