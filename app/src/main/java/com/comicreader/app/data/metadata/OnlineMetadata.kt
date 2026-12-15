@@ -12,6 +12,7 @@ import kotlinx.coroutines.flow.Flow
 
 enum class MetadataSource(val label: String) {
     METRON("Metron"),
+    GCD("Grand Comics Database"),
     ANILIST("AniList"),
     OPEN_LIBRARY("Open Library"),
     GOOGLE_BOOKS("Google Books");
@@ -107,7 +108,9 @@ data class MetadataCandidate(
     val language: String? = null,
     // Serie en Metron, para recordar la equivalencia con la del archivo
     val seriesId: Long? = null,
-    val seriesName: String? = null
+    val seriesName: String? = null,
+    /** Número del archivo, cuando el resultado es una serie entera (GCD). */
+    val fileNumber: String? = null
 )
 
 /** Texto propuesto para buscar y de dónde sale. */

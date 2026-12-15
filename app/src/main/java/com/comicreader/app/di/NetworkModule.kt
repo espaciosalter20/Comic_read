@@ -3,6 +3,7 @@ package com.comicreader.app.di
 import com.comicreader.app.core.metadata.RateLimiter
 import com.comicreader.app.data.remote.AniListApi
 import com.comicreader.app.data.remote.CredentialStore
+import com.comicreader.app.data.remote.GcdApi
 import com.comicreader.app.data.remote.GoogleBooksApi
 import com.comicreader.app.data.remote.OpenLibraryApi
 import com.comicreader.app.data.remote.MetronApi
@@ -52,6 +53,27 @@ object NetworkModule {
             .addConverterFactory(GsonConverterFactory.create())
             .build()
             .create(MetronApi::class.java)
+    }
+
+    @Provides @Singleton @Named("gcd")
+    fun provideGcdLimiter(): RateLimiter = RateLimiter.gcd()
+
+    @Provides @Singleton
+    fun provideGcdApi(@Named("gcd") limiter: RateLimiter): GcdApi {
+        val headers = Interceptor { chain ->
+            chain.proceed(
+                chain.request().newBuilder()
+                    .header("User-Agent", USER_AGENT)
+                    .header("Accept", "application/json")
+                    .build()
+            )
+        }
+        return Retrofit.Builder()
+            .baseUrl("https://www.comics.org/api/")
+            .client(client(headers, limiter))
+            .addConverterFactory(GsonConverterFactory.create())
+            .build()
+            .create(GcdApi::class.java)
     }
 
     @Provides @Singleton @Named("openlibrary")

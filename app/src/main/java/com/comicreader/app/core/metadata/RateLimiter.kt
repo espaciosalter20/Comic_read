@@ -46,6 +46,9 @@ class RateLimiter(
         /** Metron: 20 peticiones por minuto (y 5.000 al día) por usuario. */
         fun metron() = RateLimiter(maxRequests = 18, windowMillis = 60_000)
 
+        /** Grand Comics Database: el acceso anónimo tiene un límite por hora sin publicar; vamos despacio. */
+        fun gcd() = RateLimiter(maxRequests = 10, windowMillis = 60_000)
+
         /** AniList: 90 por minuto en condiciones normales, 30 mientras la API está degradada. */
         fun aniList() = RateLimiter(maxRequests = 25, windowMillis = 60_000)
 

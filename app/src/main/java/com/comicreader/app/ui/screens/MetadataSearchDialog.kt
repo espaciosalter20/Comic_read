@@ -52,6 +52,7 @@ fun MetadataSearchDialog(
                                 Text(
                                     when (source) {
                                         MetadataSource.METRON -> "Cómic (Metron)"
+                                        MetadataSource.GCD -> "Cómic (GCD)"
                                         MetadataSource.ANILIST -> "Manga (AniList)"
                                         MetadataSource.OPEN_LIBRARY -> "Libro (Open Library)"
                                         MetadataSource.GOOGLE_BOOKS -> "Google Books"
@@ -76,6 +77,14 @@ fun MetadataSearchDialog(
                 )
                 if (state.source == MetadataSource.METRON) {
                     MetronLanguageHint(state)
+                } else if (state.source == MetadataSource.GCD) {
+                    Text(
+                        "Grand Comics Database (comics.org) cataloga ediciones de todo el mundo, también las de México, España o Argentina. " +
+                            "Busca por el nombre de la serie tal como sale en la portada. Al elegir un resultado se recuerda para toda la serie.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(top = 6.dp)
+                    )
                 }
                 Spacer(Modifier.height(8.dp))
                 when {
