@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Los catálogos OPDS caseros (Komga, Calibre-Web en el NAS o el PC) suelen
+  servirse por http:// en la red local, así que se permite tráfico sin cifrar.
+  Metron, AniList y demás APIs usan https de todos modos.
+-->
+<network-security-config>
+    <base-config cleartextTrafficPermitted="true">
+        <trust-anchors>
+            <certificates src="system" />
+            <!-- Certificados propios instalados por el usuario (servidores con https autofirmado) -->
+            <certificates src="user" />
+        </trust-anchors>
+    </base-config>
+</network-security-config>

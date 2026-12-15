@@ -2,16 +2,12 @@ package com.comicreader.app.ui.screens
 
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Cloud
-import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -28,18 +24,24 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
+import androidx.hilt.navigation.compose.hiltViewModel
 import com.comicreader.app.data.models.Comic
+import com.comicreader.app.data.remote.OpdsServer
+import com.comicreader.app.ui.viewmodels.OpdsViewModel
 import com.comicreader.app.ui.theme.ComicVerse
 import com.comicreader.app.ui.theme.GradientProgressBar
-import com.comicreader.app.ui.theme.bevel
 import com.comicreader.app.ui.viewmodels.ComicReaderViewModel
 
 /**
- * Explorar: la biblioteca por secciones (seguir leyendo, recientes, favoritos).
- * Aquí irán también los catálogos OPDS (Komga, Calibre) cuando existan.
+ * Explorar: la biblioteca por secciones (seguir leyendo, recientes, favoritos)
+ * y los catálogos OPDS (Komga, Calibre-Web…).
  */
 @Composable
-fun ExploreScreen(viewModel: ComicReaderViewModel) {
+fun ExploreScreen(
+    viewModel: ComicReaderViewModel,
+    onOpenCatalog: (OpdsServer) -> Unit,
+    opdsViewModel: OpdsViewModel = hiltViewModel()
+) {
     val libraryState by viewModel.libraryState.collectAsState()
     val comics = libraryState.comics
     val reading = remember(comics) {
@@ -77,7 +79,7 @@ fun ExploreScreen(viewModel: ComicReaderViewModel) {
         if (reading.isNotEmpty()) item { ComicRow("Seguir leyendo", reading, open) }
         if (recent.isNotEmpty()) item { ComicRow("Añadidos recientemente", recent, open) }
         if (favorites.isNotEmpty()) item { ComicRow("Favoritos", favorites, open) }
-        item { CatalogsCard() }
+        item { CatalogsSection(opdsViewModel, onOpen = onOpenCatalog) }
     }
 }
 
@@ -143,32 +145,5 @@ private fun SmallCover(comic: Comic, onClick: () -> Unit) {
             maxLines = 2,
             overflow = TextOverflow.Ellipsis
         )
-    }
-}
-
-/** Hueco reservado para los catálogos OPDS, lo siguiente en la hoja de ruta. */
-@Composable
-private fun CatalogsCard() {
-    val shape = bevel(16.dp)
-    Row(
-        Modifier
-            .padding(horizontal = 20.dp, vertical = 24.dp)
-            .fillMaxWidth()
-            .clip(shape)
-            .background(ComicVerse.Tarjeta)
-            .border(1.dp, ComicVerse.Borde, shape)
-            .padding(18.dp),
-        horizontalArrangement = Arrangement.spacedBy(14.dp),
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        Icon(Icons.Default.Cloud, contentDescription = null, tint = ComicVerse.Fucsia, modifier = Modifier.size(28.dp))
-        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            Text("Catálogos OPDS", style = MaterialTheme.typography.titleMedium)
-            Text(
-                "Próximamente: conecta tu servidor Komga o Calibre y explora su catálogo desde aquí.",
-                style = MaterialTheme.typography.bodySmall,
-                color = ComicVerse.TextoSecundario
-            )
-        }
     }
 }

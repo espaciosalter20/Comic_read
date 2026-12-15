@@ -4,6 +4,8 @@ import android.content.Context
 import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
 import android.util.Base64
+import com.google.gson.Gson
+import com.google.gson.reflect.TypeToken
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -17,6 +19,17 @@ import javax.inject.Inject
 import javax.inject.Singleton
 
 data class MetronCredentials(val username: String, val password: String)
+
+/** Servidor OPDS (Komga, Calibre-Web…) con usuario y contraseña opcionales. */
+data class OpdsServer(
+    val id: String,
+    val name: String,
+    val url: String,
+    val username: String? = null,
+    val password: String? = null
+) {
+    val hasCredentials: Boolean get() = !username.isNullOrEmpty()
+}
 
 /**
  * Guarda el usuario y la contraseña de Metron cifrados con una clave AES-GCM del
@@ -35,6 +48,30 @@ class CredentialStore @Inject constructor(
     private val _googleBooksKey = MutableStateFlow(runCatching { prefs.getString(KEY_GOOGLE, null)?.let(::decrypt) }.getOrNull())
     /** Clave opcional de Google Books: sin ella se usa la cuota anónima. */
     val googleBooksKey: StateFlow<String?> = _googleBooksKey.asStateFlow()
+
+    private val _opdsServers = MutableStateFlow(loadOpdsServers())
+    /** Catálogos OPDS: la lista entera (direcciones incluidas) se guarda cifrada. */
+    val opdsServers: StateFlow<List<OpdsServer>> = _opdsServers.asStateFlow()
+
+    fun saveOpdsServer(server: OpdsServer) {
+        val list = _opdsServers.value
+        val updated = if (list.any { it.id == server.id }) list.map { if (it.id == server.id) server else it } else list + server
+        storeOpdsServers(updated)
+    }
+
+    fun removeOpdsServer(id: String) = storeOpdsServers(_opdsServers.value.filterNot { it.id == id })
+
+    private fun storeOpdsServers(list: List<OpdsServer>) {
+        prefs.edit().apply {
+            if (list.isEmpty()) remove(KEY_OPDS) else putString(KEY_OPDS, encrypt(Gson().toJson(list)))
+        }.apply()
+        _opdsServers.value = list
+    }
+
+    private fun loadOpdsServers(): List<OpdsServer> = runCatching {
+        val json = prefs.getString(KEY_OPDS, null)?.let(::decrypt) ?: return emptyList()
+        Gson().fromJson<List<OpdsServer>>(json, object : TypeToken<List<OpdsServer>>() {}.type).orEmpty()
+    }.getOrDefault(emptyList())
 
     fun saveGoogleBooksKey(key: String?) {
         val clean = key?.trim()?.takeIf { it.isNotEmpty() }
@@ -97,6 +134,7 @@ class CredentialStore @Inject constructor(
         const val KEY_USER = "metron_user"
         const val KEY_PASS = "metron_pass"
         const val KEY_GOOGLE = "google_books_key"
+        const val KEY_OPDS = "opds_servers"
         const val KEYSTORE = "AndroidKeyStore"
         const val ALIAS = "comicverse_credentials"
         const val TRANSFORMATION = "AES/GCM/NoPadding"

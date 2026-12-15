@@ -21,6 +21,7 @@ import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import com.comicreader.app.ui.screens.ExploreScreen
+import com.comicreader.app.ui.screens.OpdsBrowserScreen
 import com.comicreader.app.ui.screens.MainNavigationBar
 import com.comicreader.app.ui.screens.MainTab
 import androidx.navigation.compose.rememberNavController
@@ -131,7 +132,18 @@ fun ComicReaderApp(viewModel: ComicReaderViewModel, metadataViewModel: MetadataV
         }
 
         composable("explore") {
-            ExploreScreen(viewModel = viewModel)
+            ExploreScreen(
+                viewModel = viewModel,
+                onOpenCatalog = { server -> navController.navigate("opds/${server.id}") }
+            )
+        }
+
+        composable("opds/{serverId}") { entry ->
+            OpdsBrowserScreen(
+                serverId = entry.arguments?.getString("serverId").orEmpty(),
+                onExit = { navController.popBackStack() },
+                onOpenComic = { comic -> viewModel.openComic(comic) }
+            )
         }
 
         composable("settings") {

@@ -37,7 +37,9 @@ object SeriesGrouper {
         "download", "downloads", "descargas", "comics", "comic", "manga", "mangas",
         "books", "libros", "documents", "documentos", "library", "biblioteca",
         "telegram", "whatsapp", "bluetooth", "storage", "emulated", "0", "sdcard",
-        "ebooks", "epub", "pdf", "cbz", "cbr", "lectura", "leer"
+        "ebooks", "epub", "pdf", "cbz", "cbr", "lectura", "leer",
+        // Donde se guardan las descargas de catálogos OPDS
+        "comicverse"
     )
 
     private val brackets = Regex("""\[[^\]]*\]|\([^)]*\)|\{[^}]*\}""")
