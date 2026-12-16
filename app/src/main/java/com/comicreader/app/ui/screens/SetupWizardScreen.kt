@@ -319,7 +319,7 @@ private fun LibraryStep(viewModel: ComicReaderViewModel, added: List<String>, on
     val permissionLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
         hasAccess = granted || StorageAccess.hasAllFilesAccess(context)
     }
-    val requestAccess = {
+    val requestAccess: () -> Unit = {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
             val intent = Intent(Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION, Uri.parse("package:${context.packageName}"))
             runCatching { settingsLauncher.launch(intent) }.onFailure {
