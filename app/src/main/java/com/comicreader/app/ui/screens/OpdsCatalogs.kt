@@ -26,6 +26,7 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.comicreader.app.data.remote.OpdsServer
 import com.comicreader.app.ui.theme.BevelButtonShape
@@ -37,26 +38,34 @@ import com.comicreader.app.ui.viewmodels.ServerFormState
 
 /** Sección «Catálogos» de Explorar: servidores OPDS guardados y botón para añadir. */
 @Composable
-fun CatalogsSection(viewModel: OpdsViewModel, onOpen: (OpdsServer) -> Unit) {
+fun CatalogsSection(
+    viewModel: OpdsViewModel,
+    onOpen: (OpdsServer) -> Unit,
+    /** false en el asistente inicial, que pone su propio título. */
+    showHeader: Boolean = true,
+    horizontalPadding: Dp = 20.dp
+) {
     val servers by viewModel.servers.collectAsState()
     val form by viewModel.form.collectAsState()
 
-    Column(Modifier.padding(top = 22.dp)) {
-        Text(
-            "Catálogos",
-            style = MaterialTheme.typography.headlineSmall,
-            modifier = Modifier.padding(horizontal = 20.dp)
-        )
-        if (servers.isEmpty()) {
+    Column(Modifier.padding(top = if (showHeader) 22.dp else 0.dp)) {
+        if (showHeader) {
+            Text(
+                "Catálogos",
+                style = MaterialTheme.typography.headlineSmall,
+                modifier = Modifier.padding(horizontal = horizontalPadding)
+            )
+        }
+        if (servers.isEmpty() && showHeader) {
             Text(
                 "Conecta tu servidor Komga, Kavita, Calibre-Web u otro catálogo OPDS para explorarlo y descargar a tu biblioteca.",
                 style = MaterialTheme.typography.bodySmall,
                 color = ComicVerse.TextoSecundario,
-                modifier = Modifier.padding(horizontal = 20.dp, vertical = 8.dp)
+                modifier = Modifier.padding(horizontal = horizontalPadding, vertical = 8.dp)
             )
         }
         Column(
-            Modifier.padding(horizontal = 20.dp, vertical = 10.dp),
+            Modifier.padding(horizontal = horizontalPadding, vertical = 10.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
             servers.forEach { server ->

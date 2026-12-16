@@ -16,7 +16,7 @@ import com.comicreader.app.ui.viewmodels.MetadataViewModel
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun SettingsScreen(viewModel: MetadataViewModel, onBack: (() -> Unit)?) {
+fun SettingsScreen(viewModel: MetadataViewModel, onBack: (() -> Unit)?, onOpenSetup: (() -> Unit)? = null) {
     val user by viewModel.metronUser.collectAsState()
     val connect by viewModel.connect.collectAsState()
     val auto by viewModel.autoMetadata.collectAsState()
@@ -46,6 +46,18 @@ fun SettingsScreen(viewModel: MetadataViewModel, onBack: (() -> Unit)?) {
                 .verticalScroll(rememberScrollState())
                 .padding(horizontal = 20.dp, vertical = 8.dp)
         ) {
+            if (onOpenSetup != null) {
+                Text("Asistente de configuración", style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.primary)
+                Spacer(Modifier.height(4.dp))
+                Text(
+                    "Recorre paso a paso carpetas, cuentas, catálogos, sincronización y lectura.",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Spacer(Modifier.height(8.dp))
+                OutlinedButton(shape = BevelButtonShape, onClick = onOpenSetup) { Text("Abrir el asistente") }
+                Spacer(Modifier.height(32.dp))
+            }
             SyncSettingsSection()
             Spacer(Modifier.height(32.dp))
             Text("Metadatos en línea", style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.primary)
@@ -94,7 +106,7 @@ fun SettingsScreen(viewModel: MetadataViewModel, onBack: (() -> Unit)?) {
 }
 
 @Composable
-private fun GoogleBooksKeyField(saved: String?, onSave: (String?) -> Unit) {
+internal fun GoogleBooksKeyField(saved: String?, onSave: (String?) -> Unit) {
     if (saved != null) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text("Clave de Google Books guardada", style = MaterialTheme.typography.bodyLarge, modifier = Modifier.weight(1f))
