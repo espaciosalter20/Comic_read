@@ -39,7 +39,7 @@ import com.comicreader.app.ui.screens.MainTab
 import com.comicreader.app.ui.screens.SearchPill
 import androidx.navigation.compose.rememberNavController
 import com.comicreader.app.ui.screens.LibraryScreen
-import com.comicreader.app.ui.screens.OnboardingScreen
+import com.comicreader.app.ui.screens.SetupWizardScreen
 import com.comicreader.app.ui.screens.SettingsScreen
 import com.comicreader.app.ui.screens.ReaderScreen
 import com.comicreader.app.ui.theme.ComicReaderTheme
@@ -150,17 +150,30 @@ fun ComicReaderApp(viewModel: ComicReaderViewModel, metadataViewModel: MetadataV
     ) { padding ->
     NavHost(
         navController = navController,
-        startDestination = if (done) "library" else "onboarding",
+        startDestination = if (done) "library" else "setup",
         modifier = Modifier.padding(padding).consumeWindowInsets(padding)
     ) {
-        composable("onboarding") {
-            OnboardingScreen(
-                viewModel = metadataViewModel,
+        // Asistente de configuración: primer arranque…
+        composable("setup") {
+            SetupWizardScreen(
+                viewModel = viewModel,
+                metadataViewModel = metadataViewModel,
+                rerun = false,
                 onDone = {
                     navController.navigate("library") {
-                        popUpTo("onboarding") { inclusive = true }
+                        popUpTo("setup") { inclusive = true }
                     }
                 }
+            )
+        }
+
+        // …y otra vez cuando se quiera, desde Ajustes
+        composable("setup_again") {
+            SetupWizardScreen(
+                viewModel = viewModel,
+                metadataViewModel = metadataViewModel,
+                rerun = true,
+                onDone = { navController.popBackStack() }
             )
         }
 
@@ -201,7 +214,11 @@ fun ComicReaderApp(viewModel: ComicReaderViewModel, metadataViewModel: MetadataV
 
         composable("settings") {
             // Es una pestaña: sin flecha de volver
-            SettingsScreen(viewModel = metadataViewModel, onBack = null)
+            SettingsScreen(
+                viewModel = metadataViewModel,
+                onBack = null,
+                onOpenSetup = { navController.navigate("setup_again") { launchSingleTop = true } }
+            )
         }
         
         composable("reader") {

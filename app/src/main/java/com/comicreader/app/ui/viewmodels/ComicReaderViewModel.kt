@@ -229,6 +229,11 @@ class ComicReaderViewModel @Inject constructor(
         }
     }
     
+    /** Varios o un solo archivo, sin abrirlo (asistente inicial). */
+    fun importFilesQuietly(uris: List<Uri>) {
+        if (uris.isNotEmpty()) importer.importDocuments(uris)
+    }
+
     /** Importa Descargas (requiere acceso a todos los archivos). */
     fun importDownloads() = importer.importDownloads()
     

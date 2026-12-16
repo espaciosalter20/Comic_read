@@ -126,13 +126,17 @@ class LibraryImporter @Inject constructor(
 
     private fun plural(n: Int, one: String, many: String) = if (n == 1) "1 $one" else "$n $many"
 
+    /** Cancela la importación en curso y las que esperaban turno. */
     fun cancel() {
-        job?.cancel()
+        scope.coroutineContext[Job]?.children?.forEach { it.cancel() }
     }
 
     private fun start(scan: suspend () -> List<Candidate>) {
-        if (job?.isActive == true) return
+        // Si ya hay una importación en marcha, esta espera su turno (el
+        // asistente inicial permite elegir varias carpetas seguidas)
+        val previous = job?.takeIf { it.isActive }
         job = scope.launch {
+            previous?.join()
             _progress.value = ImportProgress(scanning = true)
             val summary = ImportSummary()
             try {

@@ -18,7 +18,7 @@ import com.comicreader.app.ui.viewmodels.SyncViewModel
 
 /** Sección de Ajustes: progreso de lectura sincronizado con Google Drive. */
 @Composable
-fun SyncSettingsSection(viewModel: SyncViewModel = hiltViewModel()) {
+fun SyncSettingsSection(viewModel: SyncViewModel = hiltViewModel(), showHeader: Boolean = true) {
     val enabled by viewModel.enabled.collectAsState()
     val lastSync by viewModel.lastSync.collectAsState()
     val status by viewModel.status.collectAsState()
@@ -37,8 +37,10 @@ fun SyncSettingsSection(viewModel: SyncViewModel = hiltViewModel()) {
         }
     }
 
-    Text("Sincronización", style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.primary)
-    Spacer(Modifier.height(4.dp))
+    if (showHeader) {
+        Text("Sincronización", style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.primary)
+        Spacer(Modifier.height(4.dp))
+    }
     Text(
         "Guarda por dónde vas en una carpeta oculta de tu Google Drive y lo recupera en tus otros dispositivos. " +
             "Los títulos se reconocen aunque estén en otra carpeta o con otro nombre.",
