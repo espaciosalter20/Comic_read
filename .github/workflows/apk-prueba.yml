@@ -9,8 +9,8 @@ permissions:
   contents: write
 
 env:
-  # Rama a compilar. Normalmente main; una rama de PR para probar antes de fusionar. (main con PR #25)
-  BUILD_REF: main
+  # Rama a compilar. Normalmente main; una rama de PR para probar antes de fusionar. (PR #28)
+  BUILD_REF: claude/project-thread-x53tew
 
 jobs:
   apk:
