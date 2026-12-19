@@ -58,6 +58,8 @@ fun SettingsScreen(viewModel: MetadataViewModel, onBack: (() -> Unit)?, onOpenSe
                 OutlinedButton(shape = BevelButtonShape, onClick = onOpenSetup) { Text("Abrir el asistente") }
                 Spacer(Modifier.height(32.dp))
             }
+            LibraryFoldersSection()
+            Spacer(Modifier.height(32.dp))
             SyncSettingsSection()
             Spacer(Modifier.height(32.dp))
             Text("Metadatos en línea", style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.primary)

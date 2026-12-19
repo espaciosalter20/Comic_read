@@ -163,6 +163,8 @@ class ComicReaderViewModel @Inject constructor(
             // Si al abrir la app hay títulos que no están en su sitio, se buscan una vez en silencio
             val state = libraryState.first { !it.isLoading }
             if (state.missingCount > 0 && repository.hasAllFilesAccess()) importer.relocateMissing(quiet = true)
+            // Después, se suman los archivos nuevos de las carpetas de la biblioteca
+            if (appPreferences.onboardingDone.first()) importer.scanLibraryFolders()
         }
         // Cómics que aún no se han buscado en Metron/AniList
         metadataSyncer.syncPending()
