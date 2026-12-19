@@ -1,12 +1,14 @@
 package com.comicreader.app.data.repository
 
 import android.content.Context
+import android.content.Intent
 import android.net.Uri
 import android.provider.DocumentsContract
 import android.provider.DocumentsContract.Document
 import android.provider.OpenableColumns
 import com.comicreader.app.data.metadata.MetadataSyncer
 import com.comicreader.app.data.models.ComicFormat
+import com.comicreader.app.data.preferences.AppPreferences
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -20,6 +22,7 @@ import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import java.io.File
 import java.io.InputStream
@@ -35,7 +38,8 @@ import javax.inject.Singleton
 class LibraryImporter @Inject constructor(
     @ApplicationContext private val context: Context,
     private val repository: ComicRepository,
-    private val metadataSyncer: MetadataSyncer
+    private val metadataSyncer: MetadataSyncer,
+    private val appPreferences: AppPreferences
 ) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private var job: Job? = null
@@ -48,13 +52,19 @@ class LibraryImporter @Inject constructor(
     val messages: SharedFlow<String> = _messages.asSharedFlow()
 
     /** Carpeta elegida con el selector del sistema (árbol de documentos). */
-    fun importTree(treeUri: Uri) = start { scanTree(treeUri) }
+    fun importTree(treeUri: Uri) = start {
+        rememberTree(treeUri)
+        scanTree(treeUri)
+    }
 
     /** Varios archivos elegidos a la vez en el selector. */
     fun importDocuments(uris: List<Uri>) = start { scanDocuments(uris) }
 
     /** Carpeta del almacenamiento leída directamente (con acceso a todos los archivos). */
-    fun importDirectory(dir: File) = start { scanDirectory(dir) }
+    fun importDirectory(dir: File) = start {
+        appPreferences.addLibraryFolder(dir.absolutePath)
+        scanDirectory(dir)
+    }
 
     /** Carpeta Descargas del teléfono, con sus subcarpetas. */
     fun importDownloads() = importDirectory(
@@ -124,6 +134,67 @@ class LibraryImporter @Inject constructor(
         }
     }
 
+    /** Solo una revisión por arranque de la app. */
+    @Volatile private var scannedOnStart = false
+
+    /**
+     * Revisión al abrir la app: busca en las carpetas de la biblioteca los
+     * archivos que no están en ella y los suma. No quita nada ni avisa de lo
+     * que falta; solo avisa si agregó algo.
+     */
+    fun scanLibraryFolders() {
+        if (scannedOnStart) return
+        scannedOnStart = true
+        start(quiet = true) {
+            if (!appPreferences.scanFoldersOnStart.first()) return@start emptyList()
+            seedFoldersOnce()
+            val folders = appPreferences.libraryFolders.first()
+            folders.flatMap { folder ->
+                currentCoroutineContext().ensureActive()
+                // Una carpeta que ya no existe o una tarjeta SD sin montar se salta
+                runCatching { scanFolder(folder) }.getOrDefault(emptyList())
+            }.filterNot { c -> repository.isKnownFile(c.name, c.size, c.file) }
+                .distinctBy { it.file?.absolutePath ?: "${it.folder}/${it.name}/${it.size}" }
+        }
+    }
+
+    private suspend fun scanFolder(folder: String): List<Candidate> =
+        if (folder.startsWith("content://")) {
+            val uri = Uri.parse(folder)
+            val granted = context.contentResolver.persistedUriPermissions.any { it.uri == uri && it.isReadPermission }
+            if (granted || StorageAccess.fileFromUri(context, uri) != null) scanTree(uri) else emptyList()
+        } else {
+            val dir = File(folder)
+            if (dir.isDirectory && dir.canRead()) scanDirectory(dir) else emptyList()
+        }
+
+    /**
+     * Las bibliotecas creadas antes de esta versión no tienen carpetas
+     * guardadas: se deducen una vez de los títulos que se leen en su sitio.
+     */
+    private suspend fun seedFoldersOnce() {
+        if (appPreferences.libraryFoldersSeeded.first()) return
+        val roots = if (repository.hasAllFilesAccess()) repository.inPlaceRoots() else emptyList()
+        appPreferences.seedLibraryFolders(roots)
+    }
+
+    /**
+     * Recuerda una carpeta elegida con el selector. Con acceso a todos los
+     * archivos se guarda su ruta real; si no, la dirección del selector con
+     * permiso de lectura permanente.
+     */
+    private suspend fun rememberTree(treeUri: Uri) {
+        val dir = StorageAccess.fileFromUri(context, treeUri)?.takeIf { it.isDirectory }
+        if (dir != null) {
+            appPreferences.addLibraryFolder(dir.absolutePath)
+            return
+        }
+        val kept = runCatching {
+            context.contentResolver.takePersistableUriPermission(treeUri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        }.isSuccess
+        if (kept) appPreferences.addLibraryFolder(treeUri.toString())
+    }
+
     private fun plural(n: Int, one: String, many: String) = if (n == 1) "1 $one" else "$n $many"
 
     /** Cancela la importación en curso y las que esperaban turno. */
@@ -131,20 +202,27 @@ class LibraryImporter @Inject constructor(
         scope.coroutineContext[Job]?.children?.forEach { it.cancel() }
     }
 
-    private fun start(scan: suspend () -> List<Candidate>) {
+    /** [quiet]: revisión automática; no muestra la búsqueda y solo avisa si agregó algo. */
+    private fun start(quiet: Boolean = false, scan: suspend () -> List<Candidate>) {
         // Si ya hay una importación en marcha, esta espera su turno (el
         // asistente inicial permite elegir varias carpetas seguidas)
         val previous = job?.takeIf { it.isActive }
         job = scope.launch {
             previous?.join()
-            _progress.value = ImportProgress(scanning = true)
+            if (!quiet) _progress.value = ImportProgress(scanning = true)
             val summary = ImportSummary()
             try {
                 val candidates = scan()
-                _progress.value = ImportProgress(total = candidates.size)
+                if (quiet && candidates.isEmpty()) return@launch
+                _progress.value = ImportProgress(total = candidates.size, label = "Agregando archivos nuevos de tus carpetas…".takeIf { quiet })
                 candidates.forEachIndexed { index, c ->
                     currentCoroutineContext().ensureActive()
-                    _progress.value = ImportProgress(done = index, total = candidates.size, current = c.name)
+                    _progress.value = ImportProgress(
+                        done = index,
+                        total = candidates.size,
+                        current = c.name,
+                        label = "Archivo nuevo ${index + 1} de ${candidates.size} de tus carpetas".takeIf { quiet }
+                    )
                     val outcome = runCatching {
                         if (c.file != null) repository.registerInPlace(c.file, c.folder, skipExcluded = true)
                         else repository.importStream(c.name, c.size, skipExcluded = true, folderName = c.folder, open = c.open)
@@ -163,10 +241,11 @@ class LibraryImporter @Inject constructor(
                 }
             } catch (e: Exception) {
                 if (e is kotlinx.coroutines.CancellationException) summary.cancelled = true
-                else summary.error = e.message ?: "No se pudo leer la carpeta"
+                else if (!quiet) summary.error = e.message ?: "No se pudo leer la carpeta"
             } finally {
                 _progress.value = null
-                _messages.tryEmit(summary.message())
+                val message = if (quiet) summary.quietMessage() else summary.message()
+                message?.let { _messages.tryEmit(it) }
             }
         }
     }
@@ -299,6 +378,16 @@ class ImportSummary {
             if (failed > 0) add("$failed con error")
         }
         return (if (cancelled) "Cancelado: " else "") + parts.joinToString(" · ")
+    }
+
+    /** Aviso de la revisión al abrir la app: solo si sumó algo. */
+    fun quietMessage(): String? {
+        if (added == 0 && relinked == 0) return null
+        val parts = buildList {
+            if (added > 0) add(if (added == 1) "1 archivo nuevo agregado" else "$added archivos nuevos agregados")
+            if (relinked > 0) add(if (relinked == 1) "1 movido encontrado de nuevo" else "$relinked movidos encontrados de nuevo")
+        }
+        return parts.joinToString(" · ") + " desde tus carpetas"
     }
 }
 
