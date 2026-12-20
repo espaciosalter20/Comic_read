@@ -41,6 +41,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.sp
@@ -107,10 +108,11 @@ fun ReaderScreen(
     
     var showControls by remember { mutableStateOf(true) }
     var showSettingsSheet by remember { mutableStateOf(false) }
+    var showGoToPage by remember { mutableStateOf(false) }
     
     // Auto-hide controls
-    LaunchedEffect(showControls) {
-        if (showControls) {
+    LaunchedEffect(showControls, showGoToPage) {
+        if (showControls && !showGoToPage) {
             kotlinx.coroutines.delay(3000)
             showControls = false
         }
@@ -154,12 +156,14 @@ fun ReaderScreen(
                     ReadingMode.CONTINUOUS -> ContinuousModeReader(
                         state = state,
                         settings = readingSettings,
-                        onTap = { showControls = !showControls }
+                        onTap = { showControls = !showControls },
+                        onPageChange = { viewModel.goToPage(it) }
                     )
                     ReadingMode.WEBTOON -> WebtoonModeReader(
                         state = state,
                         settings = readingSettings,
-                        onTap = { showControls = !showControls }
+                        onTap = { showControls = !showControls },
+                        onPageChange = { viewModel.goToPage(it) }
                     )
                 }
             }
@@ -176,8 +180,26 @@ fun ReaderScreen(
             onDirectionChange = { viewModel.setReadingDirection(it) },
             colorScript = colorScript,
             onColorScriptChange = { viewModel.setColorScript(it) },
-            onPageChange = { viewModel.goToPage(it) }
+            onPageChange = { viewModel.goToPage(it) },
+            onGoToStart = { viewModel.goToStart() },
+            onGoToPageClick = { showGoToPage = true }
         )
+        
+        if (showGoToPage) {
+            GoToPageDialog(
+                currentPage = state.currentPage,
+                pageCount = state.pages.size,
+                onDismiss = { showGoToPage = false },
+                onGoToStart = {
+                    viewModel.goToStart()
+                    showGoToPage = false
+                },
+                onGoToPage = {
+                    viewModel.goToPage(it)
+                    showGoToPage = false
+                }
+            )
+        }
         
         // Panel de ajustes
         if (showSettingsSheet) {
@@ -417,9 +439,11 @@ fun PanelModeReader(
 fun ContinuousModeReader(
     state: ReadingState,
     settings: ReadingSettings,
-    onTap: () -> Unit
+    onTap: () -> Unit,
+    onPageChange: (Int) -> Unit
 ) {
     val listState = rememberLazyListState(initialFirstVisibleItemIndex = state.currentPage)
+    FollowCurrentPage(listState, state.currentPage, onPageChange)
     
     LazyColumn(
         state = listState,
@@ -449,9 +473,11 @@ fun ContinuousModeReader(
 fun WebtoonModeReader(
     state: ReadingState,
     settings: ReadingSettings,
-    onTap: () -> Unit
+    onTap: () -> Unit,
+    onPageChange: (Int) -> Unit
 ) {
-    val listState = rememberLazyListState()
+    val listState = rememberLazyListState(initialFirstVisibleItemIndex = state.currentPage)
+    FollowCurrentPage(listState, state.currentPage, onPageChange)
     
     LazyColumn(
         state = listState,
@@ -474,6 +500,28 @@ fun WebtoonModeReader(
                 contentScale = ContentScale.FillWidth,
                 modifier = Modifier.fillMaxWidth()
             )
+        }
+    }
+}
+
+/**
+ * Lectura en tira (continuo y webtoon): avisa de la página que está arriba al
+ * desplazarse, y salta a la página pedida desde fuera (barra, «Ir a página»,
+ * «Al principio»).
+ */
+@Composable
+private fun FollowCurrentPage(
+    listState: androidx.compose.foundation.lazy.LazyListState,
+    currentPage: Int,
+    onPageChange: (Int) -> Unit
+) {
+    val currentOnPageChange by rememberUpdatedState(onPageChange)
+    LaunchedEffect(listState) {
+        snapshotFlow { listState.firstVisibleItemIndex }.collect { currentOnPageChange(it) }
+    }
+    LaunchedEffect(currentPage) {
+        if (listState.firstVisibleItemIndex != currentPage && !listState.isScrollInProgress) {
+            listState.scrollToItem(currentPage)
         }
     }
 }
@@ -576,7 +624,9 @@ fun ReaderControls(
     onDirectionChange: (ReadingDirection) -> Unit,
     colorScript: Boolean,
     onColorScriptChange: (Boolean) -> Unit,
-    onPageChange: (Int) -> Unit
+    onPageChange: (Int) -> Unit,
+    onGoToStart: () -> Unit,
+    onGoToPageClick: () -> Unit
 ) {
     Box(
         modifier = Modifier
@@ -615,6 +665,11 @@ fun ReaderControls(
                         color = ComicVerse.TextoSecundario
                     )
                 }
+                if (state.pages.size > 1) {
+                    IconButton(onClick = onGoToPageClick) {
+                        Icon(Icons.Default.Pageview, "Ir a página", tint = ComicVerse.Texto)
+                    }
+                }
                 IconButton(onClick = onSettingsClick) {
                     Icon(Icons.Default.Tune, "Ajustes de lectura", tint = ComicVerse.Texto)
                 }
@@ -636,11 +691,31 @@ fun ReaderControls(
             ) {
                 if (state.pages.size > 1) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
+                        IconButton(onClick = onGoToStart, modifier = Modifier.size(36.dp)) {
+                            Icon(
+                                Icons.Default.FirstPage,
+                                "Volver al principio",
+                                tint = if (state.currentPage == 0 && state.currentPanel == 0)
+                                    ComicVerse.TextoSecundario else ComicVerse.Texto
+                            )
+                        }
+                        // Número de página: al tocarlo se escribe la página a la que ir
                         Text(
                             "${state.currentPage + 1}",
                             style = MaterialTheme.typography.labelMedium,
-                            color = ComicVerse.TextoSecundario,
-                            modifier = Modifier.widthIn(min = 28.dp)
+                            fontWeight = FontWeight.Bold,
+                            color = ComicVerse.Texto,
+                            textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+                            modifier = Modifier
+                                .widthIn(min = 36.dp)
+                                .clip(bevel(6.dp))
+                                .border(1.dp, ComicVerse.Fucsia.copy(alpha = 0.6f), bevel(6.dp))
+                                .clickable(
+                                    role = androidx.compose.ui.semantics.Role.Button,
+                                    onClickLabel = "Ir a página",
+                                    onClick = onGoToPageClick
+                                )
+                                .padding(horizontal = 6.dp, vertical = 4.dp)
                         )
                         Slider(
                             value = state.currentPage.toFloat(),
@@ -807,6 +882,65 @@ private fun ControlButton(
             maxLines = 1
         )
     }
+}
+
+/**
+ * «Ir a página»: se escribe el número (desde 1) y se salta. También ofrece
+ * volver al principio.
+ */
+@Composable
+private fun GoToPageDialog(
+    currentPage: Int,
+    pageCount: Int,
+    onDismiss: () -> Unit,
+    onGoToStart: () -> Unit,
+    onGoToPage: (Int) -> Unit
+) {
+    var text by remember { mutableStateOf("${currentPage + 1}") }
+    val target = com.comicreader.app.core.reader.PageJump.parse(text, pageCount)
+    val focus = remember { androidx.compose.ui.focus.FocusRequester() }
+    LaunchedEffect(Unit) { focus.requestFocus() }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = ComicVerse.Tarjeta,
+        title = { Text("Ir a página", color = ComicVerse.Texto) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                OutlinedTextField(
+                    value = text,
+                    onValueChange = { text = com.comicreader.app.core.reader.PageJump.sanitize(it, pageCount) },
+                    singleLine = true,
+                    label = { Text("Página (1 a $pageCount)") },
+                    isError = text.isNotEmpty() && target == null,
+                    supportingText = if (text.isNotEmpty() && target == null) {
+                        { Text("Escribe un número entre 1 y $pageCount") }
+                    } else null,
+                    keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(
+                        keyboardType = androidx.compose.ui.text.input.KeyboardType.Number,
+                        imeAction = androidx.compose.ui.text.input.ImeAction.Go
+                    ),
+                    keyboardActions = androidx.compose.foundation.text.KeyboardActions(
+                        onGo = { target?.let(onGoToPage) }
+                    ),
+                    modifier = Modifier.fillMaxWidth().focusRequester(focus)
+                )
+                TextButton(onClick = onGoToStart) {
+                    Icon(Icons.Default.FirstPage, contentDescription = null)
+                    Spacer(Modifier.width(6.dp))
+                    Text("Volver al principio")
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = { target?.let(onGoToPage) }, enabled = target != null) {
+                Text("Ir")
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text("Cancelar") }
+        }
+    )
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
