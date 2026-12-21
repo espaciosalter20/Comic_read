@@ -9,12 +9,7 @@ import com.github.junrar.Archive
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import net.lingala.zip4j.ZipFile
-import net.sf.sevenzipjbinding.ExtractOperationResult
-import net.sf.sevenzipjbinding.ISequentialOutStream
-import net.sf.sevenzipjbinding.SevenZip
-import net.sf.sevenzipjbinding.impl.RandomAccessFileInStream
 import java.io.File
-import java.io.RandomAccessFile
 
 /**
  * Saca solo la portada de un archivo, sin extraer todas las páginas, para que
@@ -29,7 +24,7 @@ object CoverExtractor {
                 ComicFormat.CBZ, ComicFormat.ZIP -> fromZip(file, out, preferCover = false)
                 ComicFormat.EPUB -> fromZip(file, out, preferCover = true)
                 ComicFormat.CBR, ComicFormat.RAR ->
-                    runCatching { fromSevenZip(file, out) }.getOrElse { fromJUnrar(file, out) }
+                    runCatching { fromLibarchive(file, out) }.getOrElse { fromJUnrar(file, out) }
                 ComicFormat.PDF -> fromPdf(file, out)
                 ComicFormat.IMAGE -> { file.copyTo(out, overwrite = true); true }
             }
@@ -47,21 +42,16 @@ object CoverExtractor {
         return true
     }
 
-    private fun fromSevenZip(file: File, out: File): Boolean = RandomAccessFile(file, "r").use { raf ->
-        val archive = SevenZip.openInArchive(null, RandomAccessFileInStream(raf))
-        try {
-            val item = archive.simpleInterface.archiveItems
-                .filter { !it.isFolder && isImageFile(it.path ?: "") }
-                .minWithOrNull(compareBy(NaturalOrder) { it.path ?: "" })
-                ?: return@use false
-            out.outputStream().use { fos ->
-                val result = item.extractSlow(ISequentialOutStream { data -> fos.write(data); data.size })
-                check(result == ExtractOperationResult.OK) { "No se pudo extraer la portada: $result" }
-            }
-            true
-        } finally {
-            archive.close()
+    private fun fromLibarchive(file: File, out: File): Boolean {
+        val cover = NativeArchive.entries(file)
+            .filter { isImageFile(it) }
+            .minWithOrNull(compareBy(NaturalOrder) { it })
+            ?: return false
+        var found = false
+        NativeArchive.extract(file, done = { found }) { path ->
+            if (path == cover) { found = true; out.outputStream() } else null
         }
+        return found
     }
 
     private fun fromJUnrar(file: File, out: File): Boolean = Archive(file).use { archive ->

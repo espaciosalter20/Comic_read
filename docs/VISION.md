@@ -40,7 +40,7 @@ Este documento recoge el diseño original de la aplicación (definido en el proy
 |---|---|---|
 | UI | Compose + Material 3 | Hecho (`ui/screens`, `ui/theme`) |
 | CBZ / ZIP | zip4j | Hecho (`ZipExtractor`) |
-| CBR / RAR | unrar nativo vía NDK | Hecho con 7-Zip nativo (NDK) vía 7-Zip-JBinding, abre RAR5; JUnrar de respaldo |
+| CBR / RAR | unrar nativo vía NDK | Hecho con libarchive nativo (alineado a 16 KB), abre RAR5; JUnrar de respaldo |
 | PDF | Renderizado de páginas | Hecho con `PdfRenderer` de Android (`PdfExtractor`); PdfBox-Android también está incluido |
 | EPUB | Readium | Hecho: Readium 3.1 (`EpubReaderActivity`), posición guardada |
 | Detección de paneles | MLKit | Parcial: corte recursivo XY (`XyCut`) detrás de `PanelDetectionEngine`. MLKit no trae detector de viñetas: hace falta un modelo TFLite entrenado |
