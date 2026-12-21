@@ -173,6 +173,30 @@ class ComicRepository @Inject constructor(
             ImportOutcome.Added(registerFile(file, format, title, file.parentFile?.name))
         }
 
+    /**
+     * true si el archivo ya está en la biblioteca (por su ruta o como copia
+     * interna con el mismo nombre y tamaño) o se quitó a propósito: la
+     * revisión de carpetas al abrir la app no lo vuelve a tocar.
+     */
+    suspend fun isKnownFile(fileName: String, size: Long, file: File?): Boolean = withContext(Dispatchers.IO) {
+        val safeName = sanitize(fileName)
+        if (size >= 0 && excludedDao.isExcluded(safeName, size)) return@withContext true
+        if (file != null && dao.getByPath(file.absolutePath) != null) return@withContext true
+        if (size >= 0) findInternalCopy(fileName, size) != null
+        else File(libraryDir, safeName).exists()
+    }
+
+    /**
+     * Carpetas de los títulos que se leen en su sitio, sin repetir subcarpetas
+     * (para bibliotecas anteriores a que se recordaran las carpetas).
+     */
+    suspend fun inPlaceRoots(): List<String> = withContext(Dispatchers.IO) {
+        com.comicreader.app.core.library.LibraryRoots.fromFiles(
+            dao.getAll().map { it.filePath },
+            excludedPrefixes = listOf(context.filesDir.absolutePath)
+        )
+    }
+
     /** Título guardado como copia interna con ese nombre y tamaño, si lo hay. */
     private suspend fun findInternalCopy(fileName: String, size: Long): ComicEntity? {
         val safeName = sanitize(fileName)
