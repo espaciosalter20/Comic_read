@@ -96,8 +96,9 @@ dependencies {
     // Archivos comprimidos - ZIP y RAR
     implementation("net.lingala.zip4j:zip4j:2.11.5")
     implementation("com.github.junrar:junrar:7.5.5")
-    // 7-Zip nativo (NDK) para RAR5; JUnrar queda como respaldo para RAR4
-    implementation("com.github.omicronapps:7-Zip-JBinding-4Android:Release-16.02-2.02")
+    // libarchive nativo para RAR4/RAR5 (alineado a 16 KB); JUnrar queda como respaldo para RAR4.
+    // Sustituye a 7-Zip-JBinding-4Android, cuya .so no carga en teléfonos con páginas de 16 KB.
+    implementation("me.zhanghai.android.libarchive:library:1.1.6")
     
     // PDF
     implementation("com.tom-roush:pdfbox-android:2.0.27.0")

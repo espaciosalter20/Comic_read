@@ -18,11 +18,6 @@ import java.io.File
 import java.io.FileOutputStream
 import com.github.junrar.Archive
 import com.github.junrar.exception.UnsupportedRarV5Exception
-import net.sf.sevenzipjbinding.ExtractOperationResult
-import net.sf.sevenzipjbinding.ISequentialOutStream
-import net.sf.sevenzipjbinding.SevenZip
-import net.sf.sevenzipjbinding.impl.RandomAccessFileInStream
-import java.io.RandomAccessFile
 
 /**
  * Interfaz base para extractores de archivos
@@ -113,7 +108,7 @@ class ZipExtractor : ComicExtractor {
 /**
  * Extractor para archivos RAR, CBR.
  *
- * Usa 7-Zip-JBinding (7-Zip nativo compilado con el NDK), que abre RAR4 y RAR5.
+ * Usa libarchive nativo (ver [NativeArchive]), que abre RAR4 y RAR5.
  * Si la librería nativa no está disponible para la arquitectura del dispositivo,
  * se recurre a JUnrar (Java puro, solo RAR4).
  */
@@ -129,7 +124,7 @@ class RarExtractor : ComicExtractor {
                 val extractDir = File(cacheDir, file.nameWithoutExtension)
                 extractDir.mkdirs()
                 
-                val native = runCatching { extractWithSevenZip(file, extractDir) }
+                val native = runCatching { extractWithLibarchive(file, extractDir) }
                 native.getOrElse { nativeError ->
                     runCatching { extractWithJUnrar(file, extractDir) }.getOrElse { javaError ->
                         val rar5 = javaError is UnsupportedRarV5Exception
@@ -147,31 +142,19 @@ class RarExtractor : ComicExtractor {
         }
     }
     
-    private fun extractWithSevenZip(file: File, extractDir: File): List<ComicPage> {
-        RandomAccessFile(file, "r").use { raf ->
-            val archive = SevenZip.openInArchive(null, RandomAccessFileInStream(raf))
-            try {
-                val items = archive.simpleInterface.archiveItems
-                    .filter { !it.isFolder && isImageFile(it.path ?: "") }
-                    .sortedWith(compareBy(NaturalOrder) { it.path ?: "" })
-                
-                return items.mapIndexedNotNull { index, item ->
-                    val outputFile = File(extractDir, "%04d_%s".format(index, (item.path ?: "").substringAfterLast('/').substringAfterLast('\\')))
-                    FileOutputStream(outputFile).use { fos ->
-                        val result = item.extractSlow(ISequentialOutStream { data ->
-                            fos.write(data)
-                            data.size
-                        })
-                        if (result != ExtractOperationResult.OK) {
-                            throw IllegalStateException("No se pudo extraer ${item.path}: $result")
-                        }
-                    }
-                    toComicPage(index, outputFile)
-                }
-            } finally {
-                archive.close()
-            }
+    private fun extractWithLibarchive(file: File, extractDir: File): List<ComicPage> {
+        val names = NativeArchive.entries(file)
+            .filter { isImageFile(it) }
+            .sortedWith(compareBy(NaturalOrder) { it })
+        val targets = names.mapIndexed { index, name ->
+            name to File(extractDir, "%04d_%s".format(index, name.substringAfterLast('/').substringAfterLast('\\')))
+        }.toMap()
+        val pending = targets.keys.toMutableSet()
+        NativeArchive.extract(file, done = { pending.isEmpty() }) { path ->
+            if (pending.remove(path)) FileOutputStream(targets.getValue(path)) else null
         }
+        check(pending.isEmpty()) { "Faltan ${pending.size} páginas" }
+        return names.mapIndexedNotNull { index, name -> toComicPage(index, targets.getValue(name)) }
     }
     
     private fun extractWithJUnrar(file: File, extractDir: File): List<ComicPage> {

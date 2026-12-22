@@ -5,12 +5,8 @@ import com.github.junrar.Archive
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import net.lingala.zip4j.ZipFile
-import net.sf.sevenzipjbinding.ISequentialOutStream
-import net.sf.sevenzipjbinding.SevenZip
-import net.sf.sevenzipjbinding.impl.RandomAccessFileInStream
 import java.io.ByteArrayOutputStream
 import java.io.File
-import java.io.RandomAccessFile
 
 /**
  * Lee el ComicInfo.xml incluido en un CBZ/CBR, si lo hay.
@@ -24,7 +20,7 @@ object ComicInfoReader {
         runCatching {
             when (format) {
                 ComicFormat.CBZ, ComicFormat.ZIP -> fromZip(file)
-                ComicFormat.CBR, ComicFormat.RAR -> fromSevenZip(file) ?: fromJUnrar(file)
+                ComicFormat.CBR, ComicFormat.RAR -> fromLibarchive(file) ?: fromJUnrar(file)
                 else -> null
             }
         }.getOrNull()
@@ -40,23 +36,21 @@ object ComicInfoReader {
         return zip.getInputStream(header).use { it.readBytes().toString(Charsets.UTF_8) }
     }
 
-    private fun fromSevenZip(file: File): String? = runCatching {
-        RandomAccessFile(file, "r").use { raf ->
-            val archive = SevenZip.openInArchive(null, RandomAccessFileInStream(raf))
-            try {
-                val item = archive.simpleInterface.archiveItems
-                    .firstOrNull { !it.isFolder && isComicInfo(it.path) } ?: return@use null
-                val out = ByteArrayOutputStream()
-                item.extractSlow(ISequentialOutStream { data ->
-                    if (out.size() + data.size <= MAX_BYTES) out.write(data)
-                    data.size
-                })
-                out.toString(Charsets.UTF_8.name())
-            } finally {
-                archive.close()
-            }
+    private fun fromLibarchive(file: File): String? = runCatching {
+        var found: ByteArrayOutputStream? = null
+        NativeArchive.extract(file, done = { found != null }) { path ->
+            if (isComicInfo(path)) LimitedBuffer(MAX_BYTES).also { found = it } else null
         }
+        found?.toString(Charsets.UTF_8.name())
     }.getOrNull()
+
+    /** Guarda como mucho [max] bytes y descarta el resto. */
+    private class LimitedBuffer(private val max: Int) : ByteArrayOutputStream() {
+        override fun write(b: ByteArray, off: Int, len: Int) {
+            val room = max - size()
+            if (room > 0) super.write(b, off, minOf(len, room))
+        }
+    }
 
     private fun fromJUnrar(file: File): String? = Archive(file).use { archive ->
         val header = archive.fileHeaders.firstOrNull { !it.isDirectory && isComicInfo(it.fileName) }
