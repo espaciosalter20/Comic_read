@@ -477,6 +477,8 @@ class ComicRepository @Inject constructor(
         dao.updateTotalPages(comicId, totalPages)
     }
 
+    suspend fun dismissFromContinueReading(comicId: Long) = dao.dismissFromContinueReading(comicId)
+
     suspend fun setFavorite(comicId: Long, favorite: Boolean) = dao.setFavorite(comicId, favorite)
 
     /**

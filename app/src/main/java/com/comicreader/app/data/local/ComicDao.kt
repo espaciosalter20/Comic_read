@@ -55,6 +55,10 @@ interface ComicDao {
     )
     suspend fun applySyncedProgress(id: Long, page: Int, panel: Int, epubLocator: String?, timestamp: Long)
 
+    /** Lo quita de «Seguir leyendo» hasta la próxima lectura, sin tocar el progreso. */
+    @Query("UPDATE comics SET dismissedReadTimestamp = lastReadTimestamp WHERE id = :id")
+    suspend fun dismissFromContinueReading(id: Long)
+
     @Query("UPDATE comics SET readingMode = :mode WHERE id = :id")
     suspend fun setReadingMode(id: Long, mode: ReadingMode?)
 
