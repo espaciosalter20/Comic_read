@@ -143,7 +143,9 @@ data class ReadingState(
     val totalPanels: Int = 0,
     val isLoading: Boolean = false,
     val error: String? = null,
-    val pages: List<ComicPage> = emptyList()
+    val pages: List<ComicPage> = emptyList(),
+    /** Abierto desde el álbum en una viñeta concreta: no se guarda como progreso. */
+    val isVisit: Boolean = false
 )
 
 /**

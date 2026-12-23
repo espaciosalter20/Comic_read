@@ -29,6 +29,7 @@ import coil.compose.AsyncImage
 import androidx.hilt.navigation.compose.hiltViewModel
 import com.comicreader.app.data.models.Comic
 import com.comicreader.app.data.remote.OpdsServer
+import com.comicreader.app.ui.viewmodels.FavoritePanelsViewModel
 import com.comicreader.app.ui.viewmodels.OpdsViewModel
 import com.comicreader.app.ui.theme.ComicVerse
 import com.comicreader.app.ui.theme.GradientProgressBar
@@ -38,7 +39,7 @@ import com.comicreader.app.data.recommend.DiscoverItem
 
 /**
  * Explorar: la biblioteca por secciones (seguir leyendo, recomendaciones,
- * recientes, favoritos), «Descubrir» (títulos que no tienes) y los catálogos
+ * recientes, favoritos), las viñetas guardadas, «Descubrir» (títulos que no tienes) y los catálogos
  * OPDS (Komga, Calibre-Web…).
  */
 @Composable
@@ -46,8 +47,10 @@ fun ExploreScreen(
     viewModel: ComicReaderViewModel,
     onOpenCatalog: (OpdsServer) -> Unit,
     onSearchCatalog: (OpdsServer, String) -> Unit,
+    onOpenPanels: () -> Unit,
     opdsViewModel: OpdsViewModel = hiltViewModel(),
-    recommendations: RecommendationsViewModel = hiltViewModel()
+    recommendations: RecommendationsViewModel = hiltViewModel(),
+    panelsViewModel: FavoritePanelsViewModel = hiltViewModel()
 ) {
     val libraryState by viewModel.libraryState.collectAsState()
     val comics = libraryState.comics
@@ -60,6 +63,7 @@ fun ExploreScreen(
     val recRows by recommendations.libraryRows.collectAsState()
     val discover by recommendations.discover.collectAsState()
     val catalogs by opdsViewModel.servers.collectAsState()
+    val savedPanels by panelsViewModel.panels.collectAsState()
     var discovered by remember { mutableStateOf<DiscoverItem?>(null) }
     MissingComicPrompt(viewModel)
 
@@ -92,6 +96,9 @@ fun ExploreScreen(
         items(recRows) { row -> LibraryRecommendationRow(row, open) }
         if (recent.isNotEmpty()) item { ComicRow("Añadidos recientemente", recent, open) }
         if (favorites.isNotEmpty()) item { ComicRow("Favoritos", favorites, open) }
+        savedPanels?.let { panels ->
+            if (panels.isNotEmpty() || comics.isNotEmpty()) item { SavedPanelsSection(panels, onOpenPanels) }
+        }
         if (comics.isNotEmpty()) {
             item { DiscoverSection(discover, onRefresh = recommendations::refreshDiscover, onSelect = { discovered = it }) }
         }

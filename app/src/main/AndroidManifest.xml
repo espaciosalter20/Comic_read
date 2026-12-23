@@ -15,6 +15,9 @@
     <uses-permission android:name="android.permission.MANAGE_EXTERNAL_STORAGE"
         tools:ignore="ScopedStorage" />
 
+    <!-- Usar una viñeta del álbum como fondo de pantalla -->
+    <uses-permission android:name="android.permission.SET_WALLPAPER" />
+
     <application
         android:name=".ComicReaderApplication"
         android:allowBackup="true"

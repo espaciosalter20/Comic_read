@@ -41,6 +41,7 @@ import androidx.navigation.compose.rememberNavController
 import com.comicreader.app.ui.screens.LibraryScreen
 import com.comicreader.app.ui.screens.SetupWizardScreen
 import com.comicreader.app.ui.screens.SettingsScreen
+import com.comicreader.app.ui.screens.PanelAlbumScreen
 import com.comicreader.app.ui.screens.ReaderScreen
 import com.comicreader.app.ui.theme.ComicReaderTheme
 import com.comicreader.app.ui.viewmodels.ComicReaderViewModel
@@ -196,8 +197,14 @@ fun ComicReaderApp(viewModel: ComicReaderViewModel, metadataViewModel: MetadataV
                 onOpenCatalog = { server -> navController.navigate("opds/${server.id}") },
                 onSearchCatalog = { server, query ->
                     navController.navigate("opds/${server.id}?q=${Uri.encode(query)}")
-                }
+                },
+                onOpenPanels = { navController.navigate("panels") { launchSingleTop = true } }
             )
+        }
+
+        // Álbum de viñetas favoritas
+        composable("panels") {
+            PanelAlbumScreen(viewModel = viewModel, onBack = { navController.popBackStack() })
         }
 
         composable(

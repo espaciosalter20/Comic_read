@@ -10,8 +10,8 @@ import com.comicreader.app.data.metadata.SeriesAlias
 import com.comicreader.app.data.metadata.SeriesAliasDao
 
 @Database(
-    entities = [ComicEntity::class, OnlineMetadata::class, ExcludedFile::class, SeriesAlias::class, ComicTags::class],
-    version = 11,
+    entities = [ComicEntity::class, OnlineMetadata::class, ExcludedFile::class, SeriesAlias::class, ComicTags::class, FavoritePanelEntity::class],
+    version = 12,
     exportSchema = true
 )
 abstract class AppDatabase : RoomDatabase() {
@@ -20,6 +20,7 @@ abstract class AppDatabase : RoomDatabase() {
     abstract fun excludedFileDao(): ExcludedFileDao
     abstract fun seriesAliasDao(): SeriesAliasDao
     abstract fun comicTagsDao(): ComicTagsDao
+    abstract fun favoritePanelDao(): FavoritePanelDao
 
     companion object {
         const val NAME = "comicverse.db"
@@ -102,6 +103,22 @@ abstract class AppDatabase : RoomDatabase() {
                         "`scannedAt` INTEGER NOT NULL, PRIMARY KEY(`comicId`), " +
                         "FOREIGN KEY(`comicId`) REFERENCES `comics`(`id`) ON UPDATE NO ACTION ON DELETE CASCADE)"
                 )
+            }
+        }
+
+        /** v12: álbum de viñetas favoritas. */
+        val MIGRATION_11_12 = object : Migration(11, 12) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    "CREATE TABLE IF NOT EXISTS `favorite_panels` (" +
+                        "`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, `comicId` INTEGER, " +
+                        "`comicTitle` TEXT NOT NULL, `page` INTEGER NOT NULL, `panel` INTEGER NOT NULL, " +
+                        "`boxLeft` REAL NOT NULL, `boxTop` REAL NOT NULL, `boxRight` REAL NOT NULL, `boxBottom` REAL NOT NULL, " +
+                        "`fileName` TEXT NOT NULL, `width` INTEGER NOT NULL, `height` INTEGER NOT NULL, " +
+                        "`seedColor` INTEGER, `savedAt` INTEGER NOT NULL, " +
+                        "FOREIGN KEY(`comicId`) REFERENCES `comics`(`id`) ON UPDATE NO ACTION ON DELETE SET NULL)"
+                )
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_favorite_panels_comicId` ON `favorite_panels` (`comicId`)")
             }
         }
 
