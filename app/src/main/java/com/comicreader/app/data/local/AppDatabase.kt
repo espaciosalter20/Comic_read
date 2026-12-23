@@ -11,7 +11,7 @@ import com.comicreader.app.data.metadata.SeriesAliasDao
 
 @Database(
     entities = [ComicEntity::class, OnlineMetadata::class, ExcludedFile::class, SeriesAlias::class, ComicTags::class, FavoritePanelEntity::class],
-    version = 12,
+    version = 13,
     exportSchema = true
 )
 abstract class AppDatabase : RoomDatabase() {
@@ -119,6 +119,13 @@ abstract class AppDatabase : RoomDatabase() {
                         "FOREIGN KEY(`comicId`) REFERENCES `comics`(`id`) ON UPDATE NO ACTION ON DELETE SET NULL)"
                 )
                 db.execSQL("CREATE INDEX IF NOT EXISTS `index_favorite_panels_comicId` ON `favorite_panels` (`comicId`)")
+            }
+        }
+
+        /** v13: títulos quitados de «Seguir leyendo». */
+        val MIGRATION_12_13 = object : Migration(12, 13) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE `comics` ADD COLUMN `dismissedReadTimestamp` INTEGER")
             }
         }
 

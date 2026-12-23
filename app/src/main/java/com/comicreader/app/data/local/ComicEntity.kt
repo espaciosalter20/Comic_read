@@ -40,7 +40,9 @@ data class ComicEntity(
     /** Tamaño del archivo al registrarlo; sirve para encontrarlo si se mueve. */
     val fileSize: Long? = null,
     /** Huella rápida del archivo (FileFingerprint); lo reconoce aunque se renombre. */
-    val fingerprint: String? = null
+    val fingerprint: String? = null,
+    /** lastReadTimestamp que tenía al quitarlo de «Seguir leyendo»; al volver a leerlo reaparece. */
+    val dismissedReadTimestamp: Long? = null
 )
 
 fun ComicEntity.toModel() = Comic(
@@ -58,5 +60,6 @@ fun ComicEntity.toModel() = Comic(
     readingMode = readingMode,
     readingDirection = readingDirection,
     coverSeedColor = coverSeedColor,
-    folder = folder
+    folder = folder,
+    dismissedReadTimestamp = dismissedReadTimestamp
 )

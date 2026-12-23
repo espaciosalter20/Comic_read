@@ -63,7 +63,7 @@ private enum class LibraryFilter(val label: String) {
 
     fun matches(c: Comic): Boolean = when (this) {
         ALL -> true
-        READING -> c.readFraction().let { it > 0f && it < 1f }
+        READING -> c.isInProgress
         FAVORITES -> c.isFavorite
         FINISHED -> c.readFraction() >= 1f
     }

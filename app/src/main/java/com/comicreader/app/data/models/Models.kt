@@ -24,8 +24,17 @@ data class Comic(
     /** Carpeta del archivo (para agrupar por serie); null si no se conoce. */
     val folder: String? = null,
     /** true si el archivo ya no está en [filePath] (movido, renombrado o SD sin montar). */
-    val isMissing: Boolean = false
+    val isMissing: Boolean = false,
+    /** Lectura (su [lastReadTimestamp]) que se quitó de «Seguir leyendo»; null si ninguna. */
+    val dismissedReadTimestamp: Long? = null
 ) {
+    /** Empezado y sin terminar. */
+    val isInProgress: Boolean get() = readFraction().let { it > 0f && it < 1f }
+
+    /** Va en «Seguir leyendo»: en curso y no quitado de la fila desde la última lectura. */
+    val isInContinueReading: Boolean
+        get() = isInProgress && lastReadTimestamp > (dismissedReadTimestamp ?: 0L)
+
     /** Fracción leída (0..1). En EPUB, currentPage guarda el porcentaje. */
     fun readFraction(): Float {
         if (totalPages <= 0 || lastReadTimestamp == 0L) return 0f

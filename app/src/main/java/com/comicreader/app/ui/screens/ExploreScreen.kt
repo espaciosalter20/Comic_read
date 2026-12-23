@@ -7,7 +7,14 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -55,7 +62,7 @@ fun ExploreScreen(
     val libraryState by viewModel.libraryState.collectAsState()
     val comics = libraryState.comics
     val reading = remember(comics) {
-        comics.filter { it.readFraction().let { f -> f > 0f && f < 1f } }.sortedByDescending { it.lastReadTimestamp }
+        comics.filter { it.isInContinueReading }.sortedByDescending { it.lastReadTimestamp }
     }
     val recent = remember(comics) { comics.sortedByDescending { it.addedTimestamp }.take(12) }
     val favorites = remember(comics) { comics.filter { it.isFavorite } }
@@ -92,7 +99,7 @@ fun ExploreScreen(
                 )
             }
         }
-        if (reading.isNotEmpty()) item { ComicRow("Seguir leyendo", reading, open) }
+        if (reading.isNotEmpty()) item { ComicRow("Seguir leyendo", reading, open, onDismiss = viewModel::dismissFromContinueReading) }
         items(recRows) { row -> LibraryRecommendationRow(row, open) }
         if (recent.isNotEmpty()) item { ComicRow("Añadidos recientemente", recent, open) }
         if (favorites.isNotEmpty()) item { ComicRow("Favoritos", favorites, open) }
@@ -116,7 +123,13 @@ fun ExploreScreen(
 }
 
 @Composable
-private fun ComicRow(title: String, comics: List<Comic>, onOpen: (Comic) -> Unit) {
+private fun ComicRow(
+    title: String,
+    comics: List<Comic>,
+    onOpen: (Comic) -> Unit,
+    /** Si se da, cada portada tiene un menú para quitarla de esta fila. */
+    onDismiss: ((Comic) -> Unit)? = null
+) {
     Column(Modifier.padding(top = 18.dp)) {
         Text(
             title,
@@ -127,20 +140,31 @@ private fun ComicRow(title: String, comics: List<Comic>, onOpen: (Comic) -> Unit
             contentPadding = PaddingValues(horizontal = 20.dp, vertical = 12.dp),
             horizontalArrangement = Arrangement.spacedBy(14.dp)
         ) {
-            items(comics, key = { it.id }) { comic -> SmallCover(comic) { onOpen(comic) } }
+            items(comics, key = { it.id }) { comic ->
+                SmallCover(comic, onDismiss = onDismiss?.let { { it(comic) } }) { onOpen(comic) }
+            }
         }
     }
 }
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-internal fun SmallCover(comic: Comic, caption: String? = null, onClick: () -> Unit) {
+internal fun SmallCover(
+    comic: Comic,
+    caption: String? = null,
+    onDismiss: (() -> Unit)? = null,
+    onClick: () -> Unit
+) {
+    var menuOpen by remember { mutableStateOf(false) }
     val glow = ComicVerse.glow(comic.coverSeedColor)
     val shape = RoundedCornerShape(3.dp)
     Column(
         Modifier
             .width(112.dp)
-            .combinedClickable(onClick = onClick),
+            .combinedClickable(
+                onLongClick = onDismiss?.let { { menuOpen = true } },
+                onClick = onClick
+            ),
         verticalArrangement = Arrangement.spacedBy(6.dp)
     ) {
         Box(
@@ -166,6 +190,30 @@ internal fun SmallCover(comic: Comic, caption: String? = null, onClick: () -> Un
                     maxLines = 4,
                     modifier = Modifier.padding(8.dp)
                 )
+            }
+            if (onDismiss != null) {
+                Box(Modifier.align(Alignment.TopEnd)) {
+                    IconButton(onClick = { menuOpen = true }) {
+                        Icon(
+                            Icons.Default.MoreVert,
+                            contentDescription = "Opciones de ${comic.title}",
+                            tint = ComicVerse.Texto,
+                            modifier = Modifier
+                                .background(ComicVerse.Flotante, CircleShape)
+                                .padding(4.dp)
+                                .size(18.dp)
+                        )
+                    }
+                    DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
+                        DropdownMenuItem(
+                            text = { Text("Quitar de «Seguir leyendo»") },
+                            onClick = {
+                                menuOpen = false
+                                onDismiss()
+                            }
+                        )
+                    }
+                }
             }
         }
         val f = comic.readFraction()

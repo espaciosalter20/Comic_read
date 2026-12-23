@@ -273,6 +273,11 @@ class ComicReaderViewModel @Inject constructor(
         }
     }
     
+    /** Quita el título de «Seguir leyendo»; conserva su página y vuelve al leerlo otra vez. */
+    fun dismissFromContinueReading(comic: Comic) {
+        viewModelScope.launch { repository.dismissFromContinueReading(comic.id) }
+    }
+
     fun toggleFavorite(comic: Comic) {
         viewModelScope.launch { repository.setFavorite(comic.id, !comic.isFavorite) }
         _details.update { d -> d?.takeIf { it.comic.id == comic.id }?.copy(comic = comic.copy(isFavorite = !comic.isFavorite)) ?: d }
