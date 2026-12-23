@@ -577,6 +577,14 @@ class ComicReaderViewModel @Inject constructor(
     }
     
     /**
+     * Vuelve al principio del cómic: primera página y, en lectura guiada, su
+     * primera viñeta (aunque ya se esté en la primera página).
+     */
+    fun goToStart() {
+        _readingState.update { it?.copy(currentPage = 0, currentPanel = 0) }
+    }
+    
+    /**
      * Actualiza el modo de lectura
      */
     fun setReadingMode(mode: ReadingMode) {
