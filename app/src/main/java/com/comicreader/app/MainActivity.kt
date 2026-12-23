@@ -32,6 +32,7 @@ import androidx.navigation.navArgument
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
+import com.comicreader.app.ui.ScreenAwake
 import com.comicreader.app.ui.screens.ExploreScreen
 import com.comicreader.app.ui.screens.OpdsBrowserScreen
 import com.comicreader.app.ui.screens.MainNavigationBar
@@ -53,6 +54,20 @@ class MainActivity : ComponentActivity() {
     
     private val viewModel: ComicReaderViewModel by viewModels()
     private val metadataViewModel: MetadataViewModel by viewModels()
+
+    /** Pantalla encendida mientras el lector está abierto. */
+    val screenAwake by lazy { ScreenAwake(window) }
+
+    override fun onUserInteraction() {
+        super.onUserInteraction()
+        screenAwake.onInteraction()
+    }
+
+    override fun onResume() {
+        super.onResume()
+        // Al volver a encender el teléfono con el lector abierto
+        screenAwake.onInteraction()
+    }
     
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)

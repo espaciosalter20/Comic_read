@@ -24,6 +24,8 @@ class AppPreferences @Inject constructor(
     private val autoMetadataKey = booleanPreferencesKey("auto_metadata")
     private val colorScriptKey = booleanPreferencesKey("color_script")
     private val panelSpotlightKey = booleanPreferencesKey("panel_spotlight")
+    private val keepScreenOnKey = booleanPreferencesKey("keep_screen_on")
+    private val sleepWhenIdleKey = booleanPreferencesKey("sleep_when_idle")
     private val libraryFoldersKey = stringSetPreferencesKey("library_folders")
     private val libraryFoldersSeededKey = booleanPreferencesKey("library_folders_seeded")
     private val scanFoldersOnStartKey = booleanPreferencesKey("scan_folders_on_start")
@@ -43,6 +45,20 @@ class AppPreferences @Inject constructor(
 
     suspend fun setPanelSpotlight(enabled: Boolean) {
         context.appDataStore.edit { it[panelSpotlightKey] = enabled }
+    }
+
+    /** La pantalla no se apaga sola mientras se lee. */
+    val keepScreenOn: Flow<Boolean> = context.appDataStore.data.map { it[keepScreenOnKey] ?: true }
+
+    suspend fun setKeepScreenOn(enabled: Boolean) {
+        context.appDataStore.edit { it[keepScreenOnKey] = enabled }
+    }
+
+    /** Aunque se mantenga encendida, dejar que se apague tras un rato sin tocarla. */
+    val sleepWhenIdle: Flow<Boolean> = context.appDataStore.data.map { it[sleepWhenIdleKey] ?: true }
+
+    suspend fun setSleepWhenIdle(enabled: Boolean) {
+        context.appDataStore.edit { it[sleepWhenIdleKey] = enabled }
     }
 
     suspend fun setOnboardingDone() {

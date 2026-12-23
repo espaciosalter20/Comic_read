@@ -60,6 +60,8 @@ fun SettingsScreen(viewModel: MetadataViewModel, onBack: (() -> Unit)?, onOpenSe
             }
             LibraryFoldersSection()
             Spacer(Modifier.height(32.dp))
+            ReadingScreenSection()
+            Spacer(Modifier.height(32.dp))
             SyncSettingsSection()
             Spacer(Modifier.height(32.dp))
             Text("Metadatos en línea", style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.primary)

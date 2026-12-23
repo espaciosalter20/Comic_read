@@ -109,7 +109,6 @@ data class ReadingSettings(
     val autoDetectPanels: Boolean = true,
     val panelTransitionAnimation: PanelTransition = PanelTransition.SLIDE,
     val backgroundColor: Int = 0xFF000000.toInt(),
-    val keepScreenOn: Boolean = true,
     val showPageNumber: Boolean = true,
     val panelPadding: Float = 0.05f // Porcentaje de padding alrededor del panel
 )

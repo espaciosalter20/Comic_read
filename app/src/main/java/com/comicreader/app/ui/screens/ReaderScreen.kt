@@ -18,6 +18,7 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.ClipOp
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.clipRect
+import com.comicreader.app.MainActivity
 import com.comicreader.app.core.color.PageColors
 import com.comicreader.app.core.color.PageGlow
 import kotlinx.coroutines.Dispatchers
@@ -73,6 +74,7 @@ import com.comicreader.app.ui.theme.GradientProgressBar
 import com.comicreader.app.ui.theme.bevel
 import com.comicreader.app.ui.viewmodels.ComicReaderViewModel
 import com.comicreader.app.ui.viewmodels.FavoritePanelsViewModel
+import com.comicreader.app.ui.viewmodels.ReadingScreenViewModel
 import androidx.hilt.navigation.compose.hiltViewModel
 import kotlinx.coroutines.launch
 import kotlin.math.abs
@@ -97,13 +99,15 @@ private fun HideSystemBarsWhileReading() {
     }
 }
 
-/** La pantalla no se apaga sola mientras el lector está abierto. */
+/** La pantalla no se apaga sola mientras el lector está abierto, según los ajustes. */
 @Composable
-private fun KeepScreenOnWhileReading(enabled: Boolean) {
-    val view = LocalView.current
-    DisposableEffect(view, enabled) {
-        view.keepScreenOn = enabled
-        onDispose { view.keepScreenOn = false }
+private fun KeepScreenOnWhileReading(viewModel: ReadingScreenViewModel = hiltViewModel()) {
+    val keepOn by viewModel.keepScreenOn.collectAsState()
+    val sleepWhenIdle by viewModel.sleepWhenIdle.collectAsState()
+    val screenAwake = (LocalView.current.context as? MainActivity)?.screenAwake ?: return
+    DisposableEffect(screenAwake, keepOn, sleepWhenIdle) {
+        screenAwake.start(keepOn, sleepWhenIdle)
+        onDispose { screenAwake.stop() }
     }
 }
 
@@ -122,7 +126,7 @@ fun ReaderScreen(
     val savedPanels by album.panels.collectAsState()
 
     HideSystemBarsWhileReading()
-    KeepScreenOnWhileReading(readingSettings.keepScreenOn)
+    KeepScreenOnWhileReading()
     PanelMessages(album)
 
     val state = readingState ?: return
