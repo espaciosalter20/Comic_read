@@ -52,12 +52,11 @@ Este documento recoge el diseño original de la aplicación (definido en el proy
 | Metadatos en línea | Rellenar lo que falta | Hecho: si el archivo no trae ComicInfo.xml se busca en segundo plano en Metron (cómic, cuenta gratuita, credenciales cifradas con Keystore) o AniList (manga y webtoon, sin cuenta), con caché en Room, límites de peticiones y botón «Buscar datos» para elegir la coincidencia |
 | Metadatos de libros (EPUB y PDF) | Datos del archivo y en línea | Hecho: content.opf del EPUB y propiedades del PDF, ISBN buscado en las primeras y últimas páginas, nombre del archivo como último recurso; se completa con Open Library y, de respaldo, Google Books (clave opcional en Ajustes) |
 | OPDS | Komga, Kavita, Calibre-Web, Ubooquity (OPDS 1.x: navegar, buscar, descargar) | Hecho (sin streaming página a página) |
-| Color Script | Aura con la paleta de cada página | Hecho por página (`PageColors`); por viñeta, pendiente |
+| Color Script | Aura con la paleta de cada página | Hecho (`PageColors`): por página y, en la lectura guiada, por viñeta |
 | Viñetas favoritas | Álbum propio | Hecho: corazón del lector, álbum en Explorar, compartir y fondo de pantalla |
 | Funciones diferenciadoras 2 a 7 | | Pendientes (la sincronización ya guarda página y viñeta por Google Drive) |
 
 ## Orden sugerido
 
 1. Servidores OPDS.
-2. Color Script por viñeta en la lectura guiada (hoy cambia por página).
-3. Modelo ML de viñetas conectado a `PanelDetectionEngine` cuando haya datos para entrenarlo.
+2. Modelo ML de viñetas conectado a `PanelDetectionEngine` cuando haya datos para entrenarlo.

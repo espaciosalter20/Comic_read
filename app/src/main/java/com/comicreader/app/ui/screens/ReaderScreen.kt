@@ -15,6 +15,9 @@ import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.*
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.ClipOp
+import androidx.compose.ui.graphics.drawscope.DrawScope
+import androidx.compose.ui.graphics.drawscope.clipRect
 import com.comicreader.app.core.color.PageColors
 import com.comicreader.app.core.color.PageGlow
 import kotlinx.coroutines.Dispatchers
@@ -154,11 +157,13 @@ fun ReaderScreen(
             .fillMaxSize()
             .background(Color(readingSettings.backgroundColor))
     ) {
-        // Color Script: el fondo se ilumina con los colores de la página actual
-        ColorScriptGlow(
-            page = state.pages.getOrNull(state.currentPage),
+        // Color Script: el fondo se ilumina con los colores de la página o de la viñeta actual
+        val glowColors = rememberGlowColors(
+            page = page,
+            panelIndex = state.currentPanel.takeIf { guided },
             enabled = colorScript && !state.isLoading
         )
+        ColorScriptGlow(glowColors)
 
         when {
             state.isLoading -> {
@@ -179,6 +184,7 @@ fun ReaderScreen(
                         state = state,
                         settings = readingSettings,
                         spotlight = panelSpotlight,
+                        glow = glowColors,
                         onNextPanel = { viewModel.nextPanel() },
                         onPreviousPanel = { viewModel.previousPanel() },
                         onEnsurePanels = { viewModel.ensurePanels(it) },
@@ -326,10 +332,11 @@ fun PageModeReader(
  * avanza y retrocede; mantener pulsado muestra la página entera.
  */
 @Composable
-fun PanelModeReader(
+private fun PanelModeReader(
     state: ReadingState,
     settings: ReadingSettings,
     spotlight: Boolean,
+    glow: GlowColors,
     onNextPanel: () -> Unit,
     onPreviousPanel: () -> Unit,
     onEnsurePanels: (Int) -> Unit,
@@ -377,7 +384,7 @@ fun PanelModeReader(
     
     // Oscurece lo que queda fuera de la viñeta (no cuando se ve la página entera)
     val dim by animateFloatAsState(
-        targetValue = if (spotlight && target != fullPage) 0.78f else 0f,
+        targetValue = if (spotlight && target != fullPage) SPOTLIGHT_DIM else 0f,
         animationSpec = tween(350),
         label = "panelSpotlight"
     )
@@ -472,6 +479,13 @@ fun PanelModeReader(
                             androidx.compose.ui.geometry.Size(r.left.coerceIn(0f, w), bandH))
                         drawRect(shade, Offset(r.right.coerceIn(0f, w), top),
                             androidx.compose.ui.geometry.Size((w - r.right).coerceAtLeast(0f), bandH))
+                        // Color Script ilumina lo oscurecido: detrás de la página no se vería
+                        clipRect(
+                            r.left.coerceIn(0f, w), top, r.right.coerceIn(0f, w), top + bandH,
+                            clipOp = ClipOp.Difference
+                        ) {
+                            drawGlow(glow, 0.4f * dim / SPOTLIGHT_DIM)
+                        }
                     }
             )
         }
@@ -656,6 +670,9 @@ fun ZoomableImage(
         )
     }
 }
+
+/** Cuánto se oscurece la página alrededor de la viñeta en la lectura guiada. */
+private const val SPOTLIGHT_DIM = 0.78f
 
 private val FloatingShape = bevel(16.dp)
 
@@ -882,47 +899,72 @@ fun ReaderControls(
     }
 }
 
+/** Los dos colores del brillo de Color Script; se leen al dibujar, sin recomponer. */
+@Stable
+private class GlowColors(private val topState: State<Color>, private val bottomState: State<Color>) {
+    val top get() = topState.value
+    val bottom get() = bottomState.value
+}
+
 /**
- * Modo Color Script: un brillo ambiental detrás de la página con sus colores
- * (el de la parte de arriba y el de la de abajo), que cambia suavemente al pasar
- * de página.
+ * Colores de Color Script para la página, o para su viñeta [panelIndex] en la
+ * lectura guiada. Cambian suavemente, al ritmo de la cámara.
  */
 @Composable
-private fun ColorScriptGlow(page: ComicPage?, enabled: Boolean) {
-    val glow by produceState<PageGlow?>(null, page?.imagePath, enabled) {
+private fun rememberGlowColors(page: ComicPage?, panelIndex: Int?, enabled: Boolean): GlowColors {
+    val pageGlow by produceState<PageGlow?>(null, page?.imagePath, enabled) {
         if (enabled && page != null) {
             value = withContext(Dispatchers.Default) { PageColors.glowFor(page.imagePath, page.bitmap) } ?: value
         }
     }
-    val transparent = Color.Transparent
-    val top by animateColorAsState(
-        if (enabled && glow != null) ComicVerse.glow(glow!!.top) else transparent,
-        tween(700), label = "glowTop"
+    // Las viñetas de la página: se borran al cambiar de página para no usar las de la anterior
+    val byPanel = panelIndex != null
+    var panelGlows by remember(page?.imagePath, page?.panels, byPanel, enabled) {
+        mutableStateOf<List<PageGlow>?>(null)
+    }
+    LaunchedEffect(page?.imagePath, page?.panels, byPanel, enabled) {
+        if (enabled && byPanel && page != null && page.panels.isNotEmpty()) {
+            panelGlows = withContext(Dispatchers.Default) {
+                PageColors.panelGlows(page.imagePath, page.width, page.height, page.panels.map { it.box() })
+            }
+        }
+    }
+    val glow = panelIndex?.let { panelGlows?.getOrNull(it) } ?: pageGlow
+    val spec = tween<Color>(if (byPanel) 450 else 700)
+    val top = animateColorAsState(
+        glow?.takeIf { enabled }?.let { ComicVerse.glow(it.top) } ?: Color.Transparent, spec, label = "glowTop"
     )
-    val bottom by animateColorAsState(
-        if (enabled && glow != null) ComicVerse.glow(glow!!.bottom) else transparent,
-        tween(700), label = "glowBottom"
+    val bottom = animateColorAsState(
+        glow?.takeIf { enabled }?.let { ComicVerse.glow(it.bottom) } ?: Color.Transparent, spec, label = "glowBottom"
     )
+    return remember(top, bottom) { GlowColors(top, bottom) }
+}
+
+/** Pinta el brillo: un color desde el borde de arriba y otro desde el de abajo. */
+private fun DrawScope.drawGlow(colors: GlowColors, strength: Float) {
+    val r = size.maxDimension * 0.75f
+    for ((color, y) in listOf(colors.top to 0f, colors.bottom to size.height)) {
+        drawRect(
+            Brush.radialGradient(
+                listOf(color.copy(alpha = color.alpha * strength), color.copy(alpha = 0f)),
+                center = Offset(size.width / 2f, y),
+                radius = r
+            )
+        )
+    }
+}
+
+/**
+ * Modo Color Script: un brillo ambiental detrás de la página con sus colores
+ * (el de la parte de arriba y el de la de abajo), que cambia suavemente al pasar
+ * de página o, en la lectura guiada, de viñeta.
+ */
+@Composable
+private fun ColorScriptGlow(colors: GlowColors) {
     Box(
         Modifier
             .fillMaxSize()
-            .drawBehind {
-                val r = size.maxDimension * 0.75f
-                drawRect(
-                    Brush.radialGradient(
-                        listOf(top.copy(alpha = top.alpha * 0.55f), Color.Transparent),
-                        center = Offset(size.width / 2f, 0f),
-                        radius = r
-                    )
-                )
-                drawRect(
-                    Brush.radialGradient(
-                        listOf(bottom.copy(alpha = bottom.alpha * 0.55f), Color.Transparent),
-                        center = Offset(size.width / 2f, size.height),
-                        radius = r
-                    )
-                )
-            }
+            .drawBehind { drawGlow(colors, 0.55f) }
     )
 }
 
