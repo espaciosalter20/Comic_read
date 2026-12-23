@@ -3,7 +3,6 @@ package com.comicreader.app.ui.epub
 import android.content.Context
 import android.content.Intent
 import android.os.Bundle
-import android.view.WindowManager
 import android.widget.FrameLayout
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
@@ -15,13 +14,17 @@ import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.repeatOnLifecycle
 import com.comicreader.app.R
 import com.comicreader.app.core.epub.EpubSession
+import com.comicreader.app.data.preferences.AppPreferences
 import com.comicreader.app.data.repository.ComicRepository
+import com.comicreader.app.ui.ScreenAwake
 import dagger.hilt.EntryPoint
 import dagger.hilt.InstallIn
 import dagger.hilt.android.EntryPointAccessors
 import dagger.hilt.components.SingletonComponent
 import kotlinx.coroutines.FlowPreview
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.debounce
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.launch
 import org.readium.r2.navigator.epub.EpubNavigatorFactory
 import org.readium.r2.navigator.epub.EpubNavigatorFragment
@@ -38,9 +41,21 @@ class EpubReaderActivity : FragmentActivity() {
     @InstallIn(SingletonComponent::class)
     interface Dependencies {
         fun comicRepository(): ComicRepository
+        fun appPreferences(): AppPreferences
     }
 
     private lateinit var navigator: EpubNavigatorFragment
+    private val screenAwake by lazy { ScreenAwake(window) }
+
+    override fun onUserInteraction() {
+        super.onUserInteraction()
+        screenAwake.onInteraction()
+    }
+
+    override fun onResume() {
+        super.onResume()
+        screenAwake.onInteraction()
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         val session = EpubSession.current
@@ -60,8 +75,6 @@ class EpubReaderActivity : FragmentActivity() {
         val container = FrameLayout(this).apply { id = R.id.epub_navigator_container }
         setContentView(container)
         enterImmersiveMode()
-        // La pantalla no se apaga sola mientras se lee
-        window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
 
         if (savedInstanceState == null) {
             supportFragmentManager.commitNow {
@@ -70,9 +83,16 @@ class EpubReaderActivity : FragmentActivity() {
         }
         navigator = supportFragmentManager.findFragmentByTag(NAVIGATOR_TAG) as EpubNavigatorFragment
 
-        val repository = EntryPointAccessors
-            .fromApplication(applicationContext, Dependencies::class.java)
-            .comicRepository()
+        val dependencies = EntryPointAccessors.fromApplication(applicationContext, Dependencies::class.java)
+        val repository = dependencies.comicRepository()
+
+        // La pantalla no se apaga sola mientras se lee, según los ajustes
+        val preferences = dependencies.appPreferences()
+        lifecycleScope.launch {
+            combine(preferences.keepScreenOn, preferences.sleepWhenIdle) { keepOn, idle -> keepOn to idle }
+                .distinctUntilChanged()
+                .collect { (keepOn, idle) -> screenAwake.start(keepOn, idle) }
+        }
 
         lifecycleScope.launch {
             repeatOnLifecycle(Lifecycle.State.STARTED) {
@@ -99,6 +119,7 @@ class EpubReaderActivity : FragmentActivity() {
 
     override fun onDestroy() {
         super.onDestroy()
+        screenAwake.stop()
         if (isFinishing) EpubSession.close()
     }
 
