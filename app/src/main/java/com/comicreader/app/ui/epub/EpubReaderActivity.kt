@@ -3,6 +3,7 @@ package com.comicreader.app.ui.epub
 import android.content.Context
 import android.content.Intent
 import android.os.Bundle
+import android.view.WindowManager
 import android.widget.FrameLayout
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
@@ -59,6 +60,8 @@ class EpubReaderActivity : FragmentActivity() {
         val container = FrameLayout(this).apply { id = R.id.epub_navigator_container }
         setContentView(container)
         enterImmersiveMode()
+        // La pantalla no se apaga sola mientras se lee
+        window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
 
         if (savedInstanceState == null) {
             supportFragmentManager.commitNow {

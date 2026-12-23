@@ -27,6 +27,9 @@ El algoritmo de detección de paneles utiliza:
 - Creación de rejilla de paneles
 - Ordenamiento según dirección de lectura
 
+### Viñetas favoritas
+El corazón del lector guarda la viñeta que estás viendo (en lectura guiada) o la que elijas en la página. El álbum está en Explorar: desde ahí se comparten, se usan de fondo de pantalla o se abren en su cómic.
+
 ### Direcciones de Lectura
 - **Occidental** (izquierda → derecha, arriba → abajo)
 - **Manga** (derecha → izquierda, arriba → abajo)

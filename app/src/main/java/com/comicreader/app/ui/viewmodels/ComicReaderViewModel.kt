@@ -178,7 +178,7 @@ class ComicReaderViewModel @Inject constructor(
         viewModelScope.launch {
             _readingState
                 .filterNotNull()
-                .filter { !it.isLoading && it.pages.isNotEmpty() && it.comic.id != 0L }
+                .filter { !it.isLoading && !it.isVisit && it.pages.isNotEmpty() && it.comic.id != 0L }
                 .map {
                     // «Última viñeta» aún sin resolver: se guarda la primera
                     val panel = if (it.currentPanel == GuidedNavigation.LAST) 0 else it.currentPanel
@@ -336,7 +336,16 @@ class ComicReaderViewModel @Inject constructor(
     /**
      * Abre un cómic de la biblioteca y retoma donde se dejó.
      */
-    fun openComic(comic: Comic) {
+    fun openComic(comic: Comic) = open(comic, isVisit = false)
+    
+    /**
+     * Abre un cómic en una viñeta del álbum. Es solo una visita: el progreso de
+     * lectura guardado no cambia, aunque se pasen páginas.
+     */
+    fun openComicAt(comic: Comic, page: Int, panel: Int) =
+        open(comic.copy(currentPage = page, currentPanel = panel), isVisit = true)
+    
+    private fun open(comic: Comic, isVisit: Boolean) {
         openJob?.cancel()
         openJob = viewModelScope.launch {
             val file = File(comic.filePath)
@@ -359,9 +368,11 @@ class ComicReaderViewModel @Inject constructor(
             
             _readingState.value = ReadingState(
                 comic = comic,
-                isLoading = true
+                isLoading = true,
+                isVisit = isVisit
             )
             _uiEvents.emit(UiEvent.NavigateToReader)
+            if (isVisit) _uiEvents.emit(UiEvent.ShowMessage("Vista desde el álbum: tu progreso no cambia"))
             
             extractor.extract(file, pageCache.getCacheDir()).collect { result ->
                 when (result) {
@@ -639,7 +650,7 @@ class ComicReaderViewModel @Inject constructor(
     fun closeComic() {
         val state = _readingState.value
         openJob?.cancel()
-        if (state != null && !state.isLoading && state.comic.id != 0L) {
+        if (state != null && !state.isLoading && !state.isVisit && state.comic.id != 0L) {
             // Guardado inmediato al salir, sin esperar al debounce
             viewModelScope.launch {
                 repository.saveProgress(state.comic.id, state.currentPage, state.currentPanel)

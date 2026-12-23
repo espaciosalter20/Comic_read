@@ -62,12 +62,15 @@ import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
 import coil.request.ImageRequest
 import com.comicreader.app.core.reader.PageGestures
+import com.comicreader.app.core.panels.PanelAlbum
 import com.comicreader.app.core.reader.PanelCamera
 import com.comicreader.app.data.models.*
 import com.comicreader.app.ui.theme.ComicVerse
 import com.comicreader.app.ui.theme.GradientProgressBar
 import com.comicreader.app.ui.theme.bevel
 import com.comicreader.app.ui.viewmodels.ComicReaderViewModel
+import com.comicreader.app.ui.viewmodels.FavoritePanelsViewModel
+import androidx.hilt.navigation.compose.hiltViewModel
 import kotlinx.coroutines.launch
 import kotlin.math.abs
 import kotlin.math.roundToInt
@@ -91,24 +94,52 @@ private fun HideSystemBarsWhileReading() {
     }
 }
 
+/** La pantalla no se apaga sola mientras el lector está abierto. */
+@Composable
+private fun KeepScreenOnWhileReading(enabled: Boolean) {
+    val view = LocalView.current
+    DisposableEffect(view, enabled) {
+        view.keepScreenOn = enabled
+        onDispose { view.keepScreenOn = false }
+    }
+}
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun ReaderScreen(
     viewModel: ComicReaderViewModel,
-    onNavigateBack: () -> Unit
+    onNavigateBack: () -> Unit,
+    album: FavoritePanelsViewModel = hiltViewModel()
 ) {
     val readingState by viewModel.readingState.collectAsState()
     val readingSettings by viewModel.readingSettings.collectAsState()
     val colorScript by viewModel.colorScript.collectAsState()
     val panelSpotlight by viewModel.panelSpotlight.collectAsState()
 
+    val savedPanels by album.panels.collectAsState()
+
     HideSystemBarsWhileReading()
+    KeepScreenOnWhileReading(readingSettings.keepScreenOn)
+    PanelMessages(album)
 
     val state = readingState ?: return
     
     var showControls by remember { mutableStateOf(true) }
     var showSettingsSheet by remember { mutableStateOf(false) }
     var showGoToPage by remember { mutableStateOf(false) }
+    var showPanelPicker by remember { mutableStateOf(false) }
+    
+    // Viñetas de esta página que ya están en el álbum
+    val page = state.pages.getOrNull(state.currentPage)
+    val savedOnPage = savedPanels.orEmpty().filter { it.comicId == state.comic.id && it.page == state.currentPage }
+    // En lectura guiada se guarda la viñeta que se está viendo; si no, se elige en la página
+    val guided = readingSettings.readingMode == ReadingMode.PANEL
+    val guidedBox = when {
+        !guided || page == null || page.width <= 0 || page.height <= 0 -> null
+        page.panels.isNotEmpty() -> page.panels.getOrNull(state.currentPanel)?.box()
+        !readingSettings.autoDetectPanels -> PanelCamera.fullPage(page.width.toFloat(), page.height.toFloat())
+        else -> null // aún se están buscando las viñetas
+    }
     
     // Auto-hide controls
     LaunchedEffect(showControls, showGoToPage) {
@@ -182,8 +213,29 @@ fun ReaderScreen(
             onColorScriptChange = { viewModel.setColorScript(it) },
             onPageChange = { viewModel.goToPage(it) },
             onGoToStart = { viewModel.goToStart() },
-            onGoToPageClick = { showGoToPage = true }
+            onGoToPageClick = { showGoToPage = true },
+            panelSaved = if (guided) guidedBox != null && savedOnPage.any { PanelAlbum.samePanel(it.box, guidedBox) }
+                else savedOnPage.isNotEmpty(),
+            onSavePanelClick = when {
+                page == null || state.isLoading || savedPanels == null -> null
+                !guided -> ({ showPanelPicker = true })
+                guidedBox != null -> ({
+                    album.toggle(state.comic, page, state.currentPage, state.currentPanel, guidedBox)
+                })
+                else -> null
+            }
         )
+        
+        if (showPanelPicker && page != null) {
+            LaunchedEffect(state.currentPage) { viewModel.detectPanelsForPage(state.currentPage) }
+            PanelPickerDialog(
+                page = page,
+                detecting = page.panels.isEmpty() && readingSettings.autoDetectPanels,
+                saved = savedOnPage,
+                onToggle = { index, box -> album.toggle(state.comic, page, state.currentPage, index, box) },
+                onDismiss = { showPanelPicker = false }
+            )
+        }
         
         if (showGoToPage) {
             GoToPageDialog(
@@ -607,7 +659,7 @@ fun ZoomableImage(
 
 private val FloatingShape = bevel(16.dp)
 
-private fun Modifier.floatingPanel() = this
+internal fun Modifier.floatingPanel() = this
     .clip(FloatingShape)
     .background(ComicVerse.Flotante)
     .border(1.dp, ComicVerse.Texto.copy(alpha = 0.1f), FloatingShape)
@@ -626,7 +678,10 @@ fun ReaderControls(
     onColorScriptChange: (Boolean) -> Unit,
     onPageChange: (Int) -> Unit,
     onGoToStart: () -> Unit,
-    onGoToPageClick: () -> Unit
+    onGoToPageClick: () -> Unit,
+    panelSaved: Boolean,
+    /** null mientras no se puede guardar (cargando o buscando viñetas). */
+    onSavePanelClick: (() -> Unit)?
 ) {
     Box(
         modifier = Modifier
@@ -663,6 +718,21 @@ fun ReaderControls(
                         "Pág. ${state.currentPage + 1} de ${state.pages.size}",
                         style = MaterialTheme.typography.labelMedium,
                         color = ComicVerse.TextoSecundario
+                    )
+                }
+                IconButton(onClick = { onSavePanelClick?.invoke() }, enabled = onSavePanelClick != null) {
+                    Icon(
+                        if (panelSaved) Icons.Default.Favorite else Icons.Default.FavoriteBorder,
+                        when {
+                            settings.readingMode != ReadingMode.PANEL -> "Elegir viñetas para el álbum"
+                            panelSaved -> "Quitar la viñeta del álbum"
+                            else -> "Guardar la viñeta en el álbum"
+                        },
+                        tint = when {
+                            onSavePanelClick == null -> ComicVerse.TextoSecundario
+                            panelSaved -> ComicVerse.Fucsia
+                            else -> ComicVerse.Texto
+                        }
                     )
                 }
                 if (state.pages.size > 1) {
@@ -857,7 +927,7 @@ private fun ColorScriptGlow(page: ComicPage?, enabled: Boolean) {
 }
 
 @Composable
-private fun ControlButton(
+internal fun ControlButton(
     icon: androidx.compose.ui.graphics.vector.ImageVector,
     label: String,
     onClick: () -> Unit,
